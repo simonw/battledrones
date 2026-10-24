@@ -590,18 +590,23 @@ describe("final review regressions", () => {
     const condor = cs[0]!;
     let suitor: Unit | null = null;
     let after = 0;
-    for (let i = 0; i < 400 * TICK_RATE && !w.winner && after < 30 * TICK_RATE; i++) {
+    /** The lift called off (the Goliath out of its lift phase and the Condor let go) while the suitor is near. */
+    let calledOff = false;
+    for (let i = 0; i < 400 * TICK_RATE && !w.winner && after < 30 * TICK_RATE && !calledOff; i++) {
       for (const u of [...w.units.values()]) if (u.kind === "condor" && u.faction === "red" && u.id !== condor.id) w.units.delete(u.id);
       step(w, tickAi(w, "red", ai));
-      if (suitor) after++;
-      else if (goliathPhases(ai).get(g.id) === "lift" && liftCondors(w, "red", ai).has(condor.id)) {
+      if (suitor) {
+        after++;
+        // (checked at once: walked off past the love gap, the Goliath may plan a lift again, as it should)
+        if (goliathPhases(ai).get(g.id) !== "lift" && !liftCondors(w, "red", ai).has(condor.id)) calledOff = true;
+        expect(g.goliath!.lift).toBeNull(); // and never hooked on meanwhile
+      } else if (goliathPhases(ai).get(g.id) === "lift" && liftCondors(w, "red", ai).has(condor.id)) {
         suitor = spawnUnit(w, "goliath", "blue", g.x - 8.5, g.y + 1);
         w.powers.stunned.set(suitor.id, 1e9);
       }
     }
     expect(suitor).not.toBeNull();
-    expect(goliathPhases(ai).get(g.id)).not.toBe("lift");
-    expect(liftCondors(w, "red", ai).has(condor.id)).toBe(false);
+    expect(calledOff).toBe(true);
   }, 60000);
 
   it("Nomads + Robot Love: with its base not under attack, the AI doesn't uproot its only Goliath to court", () => {

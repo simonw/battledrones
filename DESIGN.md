@@ -104,7 +104,7 @@ Terrain matters (numbers in `TERRAIN` in `src/sim/balance.ts`):
 | Water / lava | ✗ | ✓ | ✗ | ✓ | The Lancer's party trick |
 | Open sea (Archipelago) | ✗ | ✗ | ✗ | ✓ | Too deep and rough even for hover |
 | Rock | ✗ | ✗ | ✗ | ✓ | |
-| Scrap field | ✓ | ✓ | ✓ | ✓ | Resource: 1500 per tile |
+| Scrap field | ✓ | ✓ | ✓ | ✓ | Resource: 1050 per tile |
 | Crystal field | ✓ | ✓ | ✓ | ✓ | Rich resource: mines 1.6× faster per load |
 
 Ground pathfinding is A* weighted by terrain speed, so tanks prefer roads
@@ -261,11 +261,16 @@ broad headlands and coves, and which leaves the necks as they are.
   isn't left with nothing once the fields run dry. Four AIs under the
   Goliath Armada once mined Compass Rose out by 10:00, and the three sides
   without Uplinks earned nothing for the hour after.
-- A scrap tile holds 1500 and a crystal tile 1200, and all of it can be
-  mined: field scrap is kept as a float. (Through v14 it was kept as a
-  whole number, which dropped the tenths of every 2.1 a harvester takes
-  each tick, so a tile gave up 3 for every 2.1 hauled and a field yielded
-  70%.)
+- A scrap tile holds 1050 and a crystal tile 840 raw (×1.6 in the hold),
+  and all of it can be mined: field scrap is kept as a float. Through v14
+  it was kept as a whole number, which dropped the tenths of every 2.1 a
+  harvester takes each tick, so a tile gave up 3 for every 2.1 hauled: it
+  held 1500 (1200) and yielded 70% of that. The tiles now hold that 70%,
+  so a field yields what it always did, as fast, and the pacing the game
+  was tuned to stands; the Goliath AI's field amounts (`GOLIATH_AI`
+  `gantryFields`, `siteMin`, `depotMin`, `leaveBelow`) went to 70% with
+  them. (Full 1500 tiles made classic duels end about 4 minutes sooner and
+  shifted personality match-ups.)
 - Starting stockpile: 600 scrap, one harvester and one Trooper Squad, plus
   the side's opener (below) — so in practice two or three harvesters and a
   factory.

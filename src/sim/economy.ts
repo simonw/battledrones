@@ -555,7 +555,9 @@ export function tickHarvest(w: World): void {
       if (!isResource(w, i)) {
         const next = nearestReachableResource(w, u.x, u.y, u.faction);
         if (!next) {
-          u.order = { type: "idle" };
+          // the last field has run dry: bring home what's in the hold first, then stand down
+          if (u.cargo > 0) o.phase = "toBase";
+          else u.order = { type: "idle" };
           continue;
         }
         o.fieldX = next.x;
@@ -572,7 +574,8 @@ export function tickHarvest(w: World): void {
             o.fieldX = next.x;
             o.fieldY = next.y;
             u.path = null;
-          } else u.order = { type: "idle" };
+          } else if (u.cargo > 0) o.phase = "toBase"; // (nothing else to mine: unload what it has)
+          else u.order = { type: "idle" };
         }
       }
     } else if (o.phase === "harvesting") {

@@ -192,7 +192,7 @@ describe("harvesting cycle", () => {
     step(w, [{ type: "harvest", faction: "blue", unitIds: [u.id], x: 8.5, y: 3.5 }]);
     runTicks(w, 60 * TICK_RATE);
     expect(w.factions.blue.scrap).toBeGreaterThan(150); // several round trips
-    expect(w.scrap[3 * 24 + 8]).toBeLessThan(1500);
+    expect(w.scrap[3 * 24 + 8]).toBeLessThan(ECONOMY.scrapPerTile);
   });
 
   it("retargets to another field when the first is mined out", () => {
@@ -204,7 +204,7 @@ describe("harvesting cycle", () => {
     const u = spawnUnit(w, "harvester", "blue", 7.5, 3.5);
     step(w, [{ type: "harvest", faction: "blue", unitIds: [u.id], x: 8.5, y: 3.5 }]);
     runTicks(w, 40 * TICK_RATE);
-    expect(w.scrap[3 * 24 + 10]).toBeLessThan(1500); // moved on to the second tile
+    expect(w.scrap[3 * 24 + 10]).toBeLessThan(ECONOMY.scrapPerTile); // moved on to the second tile
   });
 
   it("three harvesters on one field all keep income flowing (no jam)", () => {

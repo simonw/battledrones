@@ -328,10 +328,14 @@ export const ECONOMY = {
   harvestRate: 21,
   /** Scrap transferred per second while unloading at a drop-off. */
   unloadRate: 140,
-  /** Scrap in a fresh scrap-field tile. */
-  scrapPerTile: 1500,
-  /** Raw crystal in a fresh crystal tile… */
-  crystalPerTile: 1200,
+  /**
+   * Scrap in a fresh scrap-field tile. (1500 through v14, when fields were kept as whole numbers and a
+   * tile gave up 3 for every 2.1 hauled, so 1050 is what one always yielded, and as fast: the pacing
+   * the game was tuned to, now with every scrap of it counted.)
+   */
+  scrapPerTile: 1050,
+  /** Raw crystal in a fresh crystal tile (1200 through v14, for the same reason)… */
+  crystalPerTile: 840,
   /** …and each unit of it mined is worth this much scrap in the hold. */
   crystalValue: 1.6,
   /** New buildings must be placed within this range of a friendly building. */

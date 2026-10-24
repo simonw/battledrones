@@ -112,10 +112,12 @@ export const GOLIATH_AI = {
   /**
    * Field scrap (crystal at its worth) that must be left on our side of the map
    * for a Gantry: a mobile base pays only with fields to work. (The Proving
-   * Grounds hold ~13k a side by 4:00 and run dry by 9:00: Goliaths there only
-   * dragged short matches into 25-minute stalls; the bigger maps hold 25–70k.)
+   * Grounds hold ~9k a side by 4:00 and run dry by 9:00: Goliaths there only
+   * dragged short matches into 25-minute stalls; the bigger maps hold 17–50k.)
+   * Like every field amount here, 70% of what it was tuned as through v14,
+   * when a tile held 1500 (ECONOMY.scrapPerTile): the same fields, mined as far.
    */
-  gantryFields: 15000,
+  gantryFields: 10500,
   /** Goliaths alive or on the cradle, at most. */
   max: { easy: 1, normal: 2, hard: 2 } as Record<Difficulty, number>,
   /**
@@ -132,7 +134,7 @@ export const GOLIATH_AI = {
   /** A field within this many tiles of one of our drop-offs is served already. */
   siteServed: 8,
   /** Scrap a field must hold (crystal at its worth) to be worth a Goliath's walk. */
-  siteMin: 2200,
+  siteMin: 1540,
   /** Fields this close to the enemy HQ are theirs. */
   enemyHome: 16,
   /** Known enemy buildings this close to a field make it theirs. */
@@ -140,7 +142,7 @@ export const GOLIATH_AI = {
   /** A site within a known enemy defence's range plus this is under its guns. */
   defenceGap: 3,
   /** Pack up and move on once the field in reach holds less than this. */
-  leaveBelow: 500,
+  leaveBelow: 350,
   /** Tiles from the field a site may lie. */
   siteReach: 4.5,
   /** Island relays: a site this far from the relay at least (off its platform and its capture ring)… */
@@ -183,7 +185,7 @@ export const GOLIATH_AI = {
     ironclad: ["turret", "depot", "sam-site"]
   } as Record<StrategyName, BuildingKind[]>,
   /** A field must still hold this much for an outpost Depot (it serves the field after the Goliath moves on). */
-  depotMin: 3000,
+  depotMin: 2100,
   /** A SAM site only once this much enemy air has been seen (Flak-weighted ai/commander seenAir). */
   samAir: 2,
   /** Seconds between outposts… */

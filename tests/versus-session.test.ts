@@ -360,8 +360,7 @@ describe("a session from the lobby to the end of the match", () => {
     const cutAt: Record<string, number> = {};
     let silentRxq: number[] = [];
     const r = duel({
-      // (Airswarm and Boom, as at loss: with the richer fields Rush beats Balanced here at 3:57, short of the 2400 ticks)
-      seed: 4, ticks: 2400, air: { latencyMs: 250 }, strategies: ["airswarm", "boom"],
+      seed: 4, ticks: 2400, air: { latencyMs: 250 },
       every: (r) => {
         if (!silentRxq.length && cutAt.both !== undefined && r.air.now() >= cutAt.both + 2000) silentRxq = [r.host, r.guest].map((p) => p.s.status().rxq);
         while (cuts.length && r.air.now() >= cuts[0]![0]) {
