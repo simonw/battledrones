@@ -390,8 +390,8 @@ export function tickCombat(w: World): Set<number> {
       continue;
     }
     const stats = UNITS[u.kind];
-    // (veterans patch themselves up; a Goliath only takes a Mender's repair)
-    if (u.rank >= 3 && !u.goliath && u.hp < stats.hp && w.tick % TICK_RATE === 0)
+    // (veterans patch themselves up; a Goliath only takes a Mender's repair; never one destroyed already this tick, as tickHealer)
+    if (u.rank >= 3 && !u.goliath && u.hp > 0 && u.hp < stats.hp && w.tick % TICK_RATE === 0)
       u.hp = Math.min(stats.hp, u.hp + stats.hp * COMBAT.eliteRegen);
     if (u.goliath) {
       if (goliathWeapons(w, u, healers, incidents)) engaged.add(u.id);

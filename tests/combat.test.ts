@@ -191,4 +191,16 @@ describe("Menders", () => {
     step(w, []);
     expect(w.buildings.has(depot.id)).toBe(false);
   });
+
+  it("nor does a veteran's own patching-up bring back one destroyed this tick", () => {
+    const w = createWorld(24, 24);
+    spawnBuilding(w, "hq", "blue", 1, 1);
+    spawnBuilding(w, "hq", "red", 20, 20);
+    const u = spawnUnit(w, "mastodon", "blue", 10.5, 10.5);
+    u.rank = 3;
+    while (w.tick % TICK_RATE !== 0) step(w, []);
+    u.hp = -0.5; // (as if a calldown, which lands before combat, had just destroyed it): 1% regen would have stood it at 10 hp
+    step(w, []);
+    expect(w.units.has(u.id)).toBe(false);
+  });
 });
