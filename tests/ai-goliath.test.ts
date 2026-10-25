@@ -677,9 +677,15 @@ describe("a free-for-all (ai/ffa.ts)", () => {
     };
     expect(pushes(goliathWar("compass-rose", 11, "green"))).toBe(false);
     // four more Goliaths at green's base (always in sight): 5 × 1600 of firepower against 1800 + 3 × 1600
+    // (and on the focus alone: with pushAnyRival it goes at another rival's base instead, tested below)
     const outgunned = goliathWar("compass-rose", 13, "green");
     for (let i = 0; i < 4; i++) spawnUnit(outgunned.w, "goliath", "green", outgunned.target.x + 3 + (i % 2) * 3, outgunned.target.y + 3 + Math.floor(i / 2) * 3);
-    expect(pushes(outgunned)).toBe(false);
+    FFA_TACTICS.pushAnyRival = false;
+    try {
+      expect(pushes(outgunned)).toBe(false);
+    } finally {
+      FFA_TACTICS.pushAnyRival = true;
+    }
     FFA_TACTICS.push = false;
     try {
       expect(pushes(goliathWar("compass-rose", 13, "green"))).toBe(false);
@@ -687,6 +693,72 @@ describe("a free-for-all (ai/ffa.ts)", () => {
       FFA_TACTICS.push = true;
     }
     expect(pushes(goliathWar("riverlands", 13, "blue"))).toBe(false);
+  }, 60000);
+
+  /** goliathWar with four more Goliaths dug in round `foe`'s base: 5 × 1600 of firepower against red's 1800 of army and 3 × 1600. */
+  function fortified(foe: Faction) {
+    const setup = goliathWar("compass-rose", 13, foe);
+    for (let i = 0; i < 4; i++) spawnUnit(setup.w, "goliath", foe, setup.target.x + 3 + (i % 2) * 3, setup.target.y + 3 + Math.floor(i / 2) * 3);
+    return setup;
+  }
+  /** Run `f` with some FFA_TACTICS switches set, and put them back. */
+  function withTactics<T>(set: Partial<typeof FFA_TACTICS>, f: () => T): T {
+    const was = { ...FFA_TACTICS };
+    Object.assign(FFA_TACTICS, set);
+    try {
+      return f();
+    } finally {
+      Object.assign(FFA_TACTICS, was);
+    }
+  }
+
+  it("from 12:00 walking Goliaths count toward an assault: three idle beside a small army is no buildup", () => {
+    const mode = (on: boolean) =>
+      withTactics({ goliathMight: on, push: false }, () => {
+        const { w, ai } = goliathWar("compass-rose", 13, "green");
+        for (const u of [...w.units.values()]) if (u.faction === "red" && u.kind === "stinger") w.units.delete(u.id);
+        runRed(w, 6, ai);
+        return ai.mode;
+      });
+    expect(mode(true)).toBe("assault");
+    expect(mode(false)).not.toBe("assault");
+  }, 60000);
+
+  it("the push goes at the rival whose base it outguns, not only the focus's, and that rival becomes the focus", () => {
+    const { w, ai, walkers } = fortified("green");
+    const purple = goliathsOf(w, "purple")[0]!;
+    runRed(w, 40, ai);
+    expect(ai.push).toBe(purple.id);
+    expect(ai.focus).toBe("purple");
+    expect(walkers.some((g) => Math.hypot(g.x - purple.x, g.y - purple.y) < 30)).toBe(true);
+  }, 60000);
+
+  it("a long stretch with no push wears the edge below the floor: at 0.8 to 1 it goes at last", () => {
+    // (red's 1800 + 3 × 1600 against green's 5 × 1600: 0.83, short of the 1.05 floor)
+    const run = (stalled: boolean, stall: boolean) =>
+      withTactics({ pushAnyRival: false, pushStall: stall }, () => {
+        const { w, ai, target } = fortified("green");
+        if (stalled) ai.pushIdle = w.tick - 8 * 60 * TICK_RATE; // (no push for eight minutes already)
+        runRed(w, 20, ai);
+        return ai.push === target.id;
+      });
+    expect(run(false, true)).toBe(false);
+    expect(run(true, true)).toBe(true);
+    expect(run(true, false)).toBe(false);
+  }, 60000);
+
+  it("a Goliath waiting at the staging point digs in meanwhile, and packs up to go with a push", () => {
+    const { w, ai, walkers, target } = withTactics({ pushAnyRival: false, pushStall: false }, () => fortified("green"));
+    const extra = goliathsOf(w, "green").filter((g) => g.id !== target.id);
+    withTactics({ pushAnyRival: false, pushStall: false }, () => runRed(w, 90, ai));
+    expect(ai.push).toBeUndefined();
+    const dug = walkers.filter((g) => goliathPhases(ai).get(g.id) === "wait" && isAnchored(g));
+    expect(dug.length).toBeGreaterThan(0);
+    // green's extra Goliaths gone: a push, and the ones dug in pack up and go with it
+    for (const g of extra) w.units.delete(g.id);
+    withTactics({ pushAnyRival: false, pushStall: false }, () => runRed(w, 30, ai));
+    expect(ai.push).toBe(target.id);
+    for (const g of dug) expect(goliathPhases(ai).get(g.id), `#${g.id}`).not.toBe("wait");
   }, 60000);
 
   it("a base Goliath none of ours can walk to is passed over for the next one, and with none left there's no push", () => {
@@ -703,13 +775,19 @@ describe("a free-for-all (ai/ffa.ts)", () => {
       const other = second ? spawnUnit(w, "goliath", "green", target.x + (w.width / 2 - target.x) * k, target.y + (w.height / 2 - target.y) * k) : null;
       return { ...setup, other };
     };
-    const lone = walledIn(false);
-    const { cmds } = runRed(lone.w, 40, lone.ai);
-    expect(lone.ai.push).toBeUndefined();
-    expect(cmds.some((c) => c.type === "attackMove" && lone.walkers.some((g) => c.unitIds.includes(g.id)) && near(c, lone.target))).toBe(false);
-    const two = walledIn(true);
-    runRed(two.w, 40, two.ai);
-    expect(two.ai.push).toBe(two.other!.id);
+    // (on the focus alone: with pushAnyRival, the next is another rival's base, the push test above)
+    FFA_TACTICS.pushAnyRival = false;
+    try {
+      const lone = walledIn(false);
+      const { cmds } = runRed(lone.w, 40, lone.ai);
+      expect(lone.ai.push).toBeUndefined();
+      expect(cmds.some((c) => c.type === "attackMove" && lone.walkers.some((g) => c.unitIds.includes(g.id)) && near(c, lone.target))).toBe(false);
+      const two = walledIn(true);
+      runRed(two.w, 40, two.ai);
+      expect(two.ai.push).toBe(two.other!.id);
+    } finally {
+      FFA_TACTICS.pushAnyRival = true;
+    }
   }, 60000);
 
   it("a mined-out map: no more Harvesters or garrison squads (a duel's commander still trains both)", () => {

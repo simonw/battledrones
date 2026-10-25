@@ -24,6 +24,15 @@ import type { World } from "../types";
  *   with the waves;
  * - DRY ECONOMY: once the map is mined out, stops building Harvesters and
  *   garrison squads, and scouts less while it sees every rival's base;
+ * - THREE-WAY STANDOFFS (from 12:00): its walking Goliaths count toward the
+ *   strength for an assault (GOLIATH MIGHT), the push picks whichever rival's
+ *   base it outguns most (ANY RIVAL), minutes with no push at all wear its
+ *   edge on below the floor (PUSH STALL), and a Goliath waiting at the staging
+ *   point digs in meanwhile (DIG IN WAITING). Three sides each with a base
+ *   Goliath and three walking at home, after the fourth was out, once sat
+ *   out most of 20 minutes: two never left buildup (600 of army, three
+ *   idle Goliaths not counted) and the third never quite outgunned a base
+ *   its three Goliaths defended (0.77–0.97 against the 1.05 floor);
  * - CALLDOWN AIM (off): aims the Sky Hammer and the Barrage by the damage
  *   they would do (a full-health Goliath shrugs off a Hammer), and at the
  *   push's target once its Goliaths are there. It reads well but plays
@@ -64,6 +73,14 @@ export const FFA_TACTICS = {
   escortTrim: true,
   /** A mined-out map: no Harvesters, no garrison squads, fewer Scouts. */
   dryEconomy: true,
+  /** From 12:00 our walking Goliaths count toward the strength that turns a buildup into an assault (not the army alone). */
+  goliathMight: true,
+  /** The push goes at whichever rival's base it outguns most, not only the focus's (which it then becomes). */
+  pushAnyRival: true,
+  /** A stretch with no push at all wears the edge on below `pushFloor`: three evenly matched sides don't wait each other out. */
+  pushStall: true,
+  /** A Goliath waiting at the staging point for a push or a wave digs in there meanwhile (and earns its trickle). */
+  digInWaiting: true,
   /** The Sky Hammer and the Barrage aim by the damage they'd do, and at the push's target. (Off: it slowed the close.) */
   calldownAim: false
 };

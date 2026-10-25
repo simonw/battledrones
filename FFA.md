@@ -88,7 +88,15 @@ until the march is over (`planPush` in `ai/goliath.ts`). From 12:00 too its
 waves go at the focus's own buildings, a Goliath counts toward a wave only
 when it walks with one, the escort a Goliath no longer needs stands down
 (not one marching with the waves); a mined-out map gets no more Harvesters
-or garrison squads, and fewer Scouts. `ai/ffa.ts` lists these tactics, with
+or garrison squads, and fewer Scouts. Three evenly matched sides can stall
+the push itself: once three each had a base Goliath and three walking at
+home, two never left buildup (the army alone too small) and the third never
+quite outgunned a base its own Goliaths defended. So from 12:00 walking
+Goliaths count toward the strength for an assault, a push outgunned at the
+focus's base goes at the nearest other rival's it outguns, a stretch of two
+minutes with no push wears its edge on down (0.1 a minute, to 0.75), and a
+Goliath waiting at the staging point digs in there, for its trickle, until a
+push comes. `ai/ffa.ts` lists these tactics, with
 the switches (`FFA_TACTICS`) tests and tools turn off to measure each, and
 one that is off: aiming the Sky Hammer and the Barrage by the damage they'd
 do, which slowed the close. None of it reaches a two-player match.

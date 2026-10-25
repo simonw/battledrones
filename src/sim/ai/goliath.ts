@@ -245,6 +245,17 @@ export const GOLIATH_AI = {
   pushHold: 1.1,
   /** The waves go, at the push's target, once the lead Goliath is this close to it (tiles). */
   pushNear: 12,
+  /**
+   * A stretch with no push of ours this many minutes long (past `lateSiege`)… (ai/ffa.ts pushStall:
+   * three evenly matched sides each outgun the others' bases 0.8–1.0 times, under any edge above 1)
+   */
+  stallAfter: 2,
+  /** …wears the edge down this much more a minute, past `pushFloor`… */
+  stallDecay: 0.1,
+  /** …to this at the least. */
+  stallFloor: 0.75,
+  /** A Goliath parked this long (s) at the staging point, no push and no wave out, digs in there (ai/ffa.ts digInWaiting). */
+  waitDig: 20,
 
   /** A walk this many times the straight line (and `liftGain` tiles longer) is a lift if two Condors are free. */
   liftDetour: 1.8,
@@ -278,7 +289,7 @@ export const GOLIATH_AI = {
 };
 
 type P = { x: number; y: number };
-type Phase = "muster" | "march" | "lift" | "dig" | "hold" | "pack" | "siege" | "retreat" | "guard";
+type Phase = "muster" | "march" | "lift" | "dig" | "hold" | "pack" | "siege" | "retreat" | "guard" | "wait";
 
 interface Site {
   kind: "field" | "relay" | "front";
@@ -296,6 +307,8 @@ interface Site {
 interface Plan {
   phase: Phase;
   since: number;
+  /** Phase siege: the tick it came to a stop at the staging point, no push and no wave out (it digs in after GOLIATH_AI.waitDig). */
+  parked?: number;
   site: Site | null;
   /** Where it goes after packing up. */
   next: Phase;
@@ -1161,7 +1174,7 @@ export function planGoliaths(w: World, faction: Faction, s: AiState, ctx: Goliat
   if (goliaths.length === 0) return cmds;
   // with no HQ (lost, or Nomads) one Goliath is the base: the first dug in (else the first);
   // any other plays as if the HQ stood
-  const base = ctx.hasHq ? null : goliaths.find(isAnchored) ?? goliaths[0]!;
+  const base = ctx.hasHq ? null : baseGoliathOf(s, goliaths) ?? goliaths[0]!;
   const love = loveMood(w, ctx, goliaths);
   for (const g of goliaths) {
     let plan = m.plans.get(g.id);
@@ -1502,10 +1515,42 @@ function step(w: World, faction: Faction, s: AiState, g: Unit, plan: Plan, ctx: 
       }
       // (a free-for-all's push: it marches on the target, the army gathering on the lead Goliath)
       if (ctx.push) goal = { x: ctx.push.x, y: ctx.push.y };
+      // (a free-for-all from 12:00: stopped at the staging point with no push and no wave out, it digs
+      // in there meanwhile, for its trickle, until one comes: ai/ffa.ts digInWaiting)
+      if (!ctx.push && !lead && ffaTactic(w, "digInWaiting") && pastLateSiege(w) && dist(g.x, g.y, goal.x, goal.y) <= 2) {
+        plan.parked ??= w.tick;
+        if (w.tick - plan.parked >= GOLIATH_AI.waitDig * TICK_RATE && anchorBlocker(w, g) === null) {
+          cmds.push({ type: "anchor", faction, unitIds: [g.id] });
+          plan.parked = undefined;
+          setPhase(w, plan, "wait");
+        }
+        return;
+      }
+      plan.parked = undefined;
       if (dist(g.x, g.y, goal.x, goal.y) <= 2 || !walkable(w, g, goal)) return;
       const o = g.order;
       if (o.type === "attackMove" && dist(o.x, o.y, goal.x, goal.y) < 2) return;
       cmds.push({ type: "attackMove", faction, unitIds: [g.id], x: goal.x, y: goal.y });
+      return;
+    }
+    case "wait": {
+      // dug in at the staging point (ai/ffa.ts digInWaiting): a push packs it up to go with it
+      if (gs.mode === "walking") {
+        setPhase(w, plan, "siege"); // (the anchor didn't take)
+        return;
+      }
+      if (gs.mode !== "anchored") return; // (still digging in)
+      if (!ctx.hasHq) {
+        // the base gone, it is the base now: it holds here
+        plan.site = { kind: "front", at: { x: g.x, y: g.y }, field: null, value: 0, score: 0, lift: false };
+        setPhase(w, plan, "hold");
+        return;
+      }
+      if (ctx.push) {
+        cmds.push({ type: "packUp", faction, unitIds: [g.id] });
+        plan.next = "siege";
+        setPhase(w, plan, "pack");
+      }
       return;
     }
     case "retreat": {
@@ -1890,15 +1935,21 @@ export interface PushContext {
   enemyHq: KnownBuilding | null;
   /** The focus's home corner (where its HQ stands, or would). */
   enemyHome: P;
+  /** Every rival still in, and its home corner (ai/ffa.ts pushAnyRival: the push may go at any of them). */
+  rivals: { faction: Faction; home: P }[];
 }
 
 /**
  * A free-for-all's push (ai/ffa.ts). From GOLIATH_AI.lateSiege, in an
- * assault, our Goliaths walking with the waves (phase siege, at
- * GOLIATH_AI.siegeRetreat health or better) and the whole army march on the
- * focus's base once together they outgun what holds it (defenceAt)
- * GOLIATH_AI.pushEdge times over, an edge that wears down to pushFloor as
- * the match drags on, and pushHold once they're on their way. Its base is
+ * assault, our Goliaths walking with the waves (phase siege, or dug in at the
+ * staging point to wait: phase wait; at GOLIATH_AI.siegeRetreat health or
+ * better) and the whole army march on the focus's base once together they
+ * outgun what holds it (defenceAt) GOLIATH_AI.pushEdge times over, an edge
+ * that wears down to pushFloor as the match drags on (and on below it, to
+ * stallFloor, through a stretch with no push of ours: FFA_TACTICS.pushStall),
+ * and pushHold once they're on their way. Outgunned at the focus's, they go
+ * at the nearest other rival's base they do outgun, which becomes the focus
+ * (FFA_TACTICS.pushAnyRival). A base is
  * its HQ where we know it stands (FFA_TACTICS.pushHq: a classic
  * free-for-all), else its base Goliath: the first dug in, nearest its home
  * corner (a Goliath is always in sight). One no walker of ours can walk to
@@ -1925,22 +1976,71 @@ function findPush(w: World, faction: Faction, s: AiState, ctx: PushContext): { t
   if (!goliathBase(w) && !FFA_TACTICS.pushHq) return null;
   const m = memos.get(s);
   if (!m) return null;
+  // (one dug in at the staging point to wait counts: it packs up and goes, ai/ffa.ts digInWaiting)
   const walkers = goliathsOf(w, faction)
-    .filter((g) => m.plans.get(g.id)?.phase === "siege" && canWalk(g) && hpShare(g) >= GOLIATH_AI.siegeRetreat)
+    .filter((g) => ((m.plans.get(g.id)?.phase === "siege" && canWalk(g)) || waiting(m, g)) && hpShare(g) >= GOLIATH_AI.siegeRetreat)
     .sort(byId);
+  // (a stretch with no push of ours: since the last one, or 12:00)
+  if (s.push !== undefined || s.pushIdle === undefined) s.pushIdle = w.tick;
   if (walkers.length === 0) return null;
   const minutes = w.tick / TICK_RATE / 60 - GOLIATH_AI.lateSiege;
-  const edge = Math.max(GOLIATH_AI.pushFloor, GOLIATH_AI.pushEdge - GOLIATH_AI.pushDecay * minutes);
-  for (const target of pushTargets(ctx)) {
-    const able = walkers.filter((g) => walkable(w, g, target));
-    if (able.length === 0) continue; // (none of ours can walk there: the next)
-    const ours = ctx.armyValue + able.reduce((v, g) => v + threatValue(g), 0);
-    const need = s.push === target.id ? Math.min(edge, GOLIATH_AI.pushHold) : edge;
-    if (ours < need * defenceAt(w, faction, ctx.seen, target)) return null;
-    const lead = able.sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y) || a.id - b.id)[0]!;
-    return { target, lead };
+  const idle = (w.tick - s.pushIdle) / TICK_RATE / 60;
+  const steady = Math.max(GOLIATH_AI.pushFloor, GOLIATH_AI.pushEdge - GOLIATH_AI.pushDecay * minutes);
+  // (no push for a while: the edge wears on down, past the floor, so one of three even sides goes at last)
+  const edge = ffaTactic(w, "pushStall")
+    ? Math.max(Math.min(steady, GOLIATH_AI.stallFloor), steady - GOLIATH_AI.stallDecay * Math.max(0, idle - GOLIATH_AI.stallAfter))
+    : steady;
+  // each rival's best target any of ours can walk to: the focus's first, then (pushAnyRival) the others'
+  const others = ffaTactic(w, "pushAnyRival") ? ctx.rivals.map((r) => r.faction).filter((f) => f !== ctx.focus) : [];
+  const sides = [ctx.focus, ...others];
+  let best: { target: PushTarget; able: Unit[]; side: Faction; d: number } | null = null;
+  for (const side of sides) {
+    for (const target of pushTargets(w, faction, ctx, side)) {
+      const able = walkers.filter((g) => walkable(w, g, target));
+      if (able.length === 0) continue; // (none of ours can walk there: the next)
+      const ours = ctx.armyValue + able.reduce((v, g) => v + threatValue(g), 0);
+      const over = ours / Math.max(1, defenceAt(w, faction, ctx.seen, target));
+      const need = s.push === target.id ? Math.min(edge, GOLIATH_AI.pushHold) : edge;
+      const d = Math.min(...able.map((g) => dist(g.x, g.y, target.x, target.y)));
+      // (the one marching on stays the choice while it holds; else the focus's base if we outgun it,
+      // else the nearest other rival's we outgun)
+      if (over >= need && (!best || s.push === target.id || (s.push !== best.target.id && best.side !== ctx.focus && d < best.d)))
+        best = { target, able, side, d };
+      break; // (a rival's best target only)
+    }
   }
-  return null;
+  if (!best) return null;
+  // marching on another rival's base: it is the focus now (pickFocus holds it while the push lasts)
+  if (best.side !== ctx.focus) s.focus = best.side;
+  const target = best.target;
+  const lead = best.able.sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y) || a.id - b.id)[0]!;
+  return { target, lead };
+}
+
+/** Goliath `g` dug in (or digging in) at the staging point, waiting for a push or a wave (ai/ffa.ts digInWaiting). */
+const waiting = (m: Memo, g: Unit): boolean => m.plans.get(g.id)?.phase === "wait" && !isLifted(g);
+
+/**
+ * With no HQ, the base Goliath among `goliaths` (by id): the first dug in, not counting one dug in
+ * at the staging point only to wait (a base there would drag the staging point on with it), unless
+ * no other is.
+ */
+export function baseGoliathOf(s: AiState, goliaths: readonly Unit[]): Unit | undefined {
+  const m = memos.get(s);
+  return goliaths.find((g) => isAnchored(g) && !(m && waiting(m, g))) ?? goliaths.find(isAnchored);
+}
+
+/**
+ * A free-for-all's walking might: what our Goliaths that can walk with the waves (walking, or dug
+ * in to wait for them) can still fire, at GOLIATH_AI.siegeRetreat health or better. From 12:00
+ * it counts toward the strength for an assault (commander.ts; ai/ffa.ts goliathMight).
+ */
+export function goliathMight(w: World, faction: Faction, s: AiState): number {
+  const m = memos.get(s);
+  let v = 0;
+  for (const g of goliathsOf(w, faction))
+    if ((canWalk(g) || (!!m && waiting(m, g))) && hpShare(g) >= GOLIATH_AI.siegeRetreat) v += threatValue(g);
+  return v;
 }
 
 /**
@@ -1948,14 +2048,15 @@ function findPush(w: World, faction: Faction, s: AiState, ctx: PushContext): { t
  * stands (pushHq), else its Goliaths (not one in the air on a lift), dug in
  * first, nearest its home corner.
  */
-function pushTargets(ctx: PushContext): PushTarget[] {
-  if (ctx.enemyHq) {
+function pushTargets(w: World, faction: Faction, ctx: PushContext, side: Faction): PushTarget[] {
+  const hq = side === ctx.focus ? ctx.enemyHq : knownBuildings(w, faction).find((kb) => kb.kind === "hq" && kb.faction === side) ?? null;
+  if (hq) {
     if (!FFA_TACTICS.pushHq) return [];
-    return [{ id: ctx.enemyHq.id, ...kbCentre(ctx.enemyHq), building: true }];
+    return [{ id: hq.id, ...kbCentre(hq), building: true }];
   }
-  const home = ctx.enemyHome;
+  const home = side === ctx.focus ? ctx.enemyHome : ctx.rivals.find((r) => r.faction === side)?.home ?? ctx.enemyHome;
   return ctx.seen
-    .filter((e) => e.faction === ctx.focus && !!e.goliath && !isLifted(e))
+    .filter((e) => e.faction === side && !!e.goliath && !isLifted(e))
     .sort(
       (a, b) =>
         (isAnchored(b) ? 1 : 0) - (isAnchored(a) ? 1 : 0) || dist(a.x, a.y, home.x, home.y) - dist(b.x, b.y, home.x, home.y) || a.id - b.id

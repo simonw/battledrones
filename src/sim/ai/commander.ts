@@ -38,6 +38,8 @@ import {
   planGoliaths,
   pastLateSiege,
   planPush,
+  baseGoliathOf,
+  goliathMight,
   sieging,
   threatValue,
   wantGantry,
@@ -255,6 +257,8 @@ export interface AiState {
   focusUntil?: number;
   /** A free-for-all's Goliath push under way (ai/goliath.ts planPush): the id of what it marches on. It holds the focus. */
   push?: number;
+  /** A free-for-all from 12:00: the tick our last push ended (or 12:00), from which a stretch with none wears the edge thin (ai/ffa.ts pushStall). */
+  pushIdle?: number;
   /** A free-for-all: no field is left anywhere on the map (fields never grow back, so it stays so). */
   dry?: boolean;
 }
@@ -440,7 +444,7 @@ export function tickAi(w: World, faction: Faction, s: AiState): Command[] {
   if (hq) noteHome(s, origin);
   const multi = isMulti(w);
   // the base: the HQ, else (lost, or Nomads) our first dug-in Goliath, else where the HQ stood
-  const baseGoliath = hq ? undefined : goliaths.find(isAnchored);
+  const baseGoliath = hq ? undefined : baseGoliathOf(s, goliaths);
   const hqC = baseGoliath ? { x: baseGoliath.x, y: baseGoliath.y } : origin;
   // island maps: the two landmasses meet only at the bridges, and a field on
   // the enemy's side of them is theirs to defend, not ours to mine
@@ -448,7 +452,7 @@ export function tickAi(w: World, faction: Faction, s: AiState): Command[] {
   // --- threats: armed intruders near our buildings, harvesters or Uplinks ---
   const threats = findThreats(w, faction, seen, myBuildings, harvesters);
   // (where our base is, for the raid tally below: the HQ, else a dug-in Goliath, else where the HQ stood)
-  const home0 = hq ? origin : goliaths.find(isAnchored) ?? origin;
+  const home0 = hq ? origin : baseGoliathOf(s, goliaths) ?? origin;
   // a free-for-all: who we're out to beat this pass (a raid on our base turns us on the raider)
   const focus = multi ? pickFocus(w, faction, s, origin, raidersAt(w, threats, home0)) : null;
   const enemyHome = focus ? homeOf(w, faction, focus, origin) : mirror(w, origin.x, origin.y);
@@ -757,11 +761,14 @@ export function tickAi(w: World, faction: Faction, s: AiState): Command[] {
     s.seenAA <= raiders.length / 2 && w.tick >= OPENING_GRACE
   )
     s.mode = "harass";
-  if (armyValue >= assaultAt && s.mode !== "assault") {
+  // (a free-for-all from 12:00: our walking Goliaths count too — three idle at home beside 600 of
+  // army is no buildup, ai/ffa.ts goliathMight)
+  const strength = armyValue + (ffaTactic(w, "goliathMight") && pastLateSiege(w) ? goliathMight(w, faction, s) : 0);
+  if (strength >= assaultAt && s.mode !== "assault") {
     s.mode = "assault";
-    s.waveValue = armyValue;
+    s.waveValue = strength;
   }
-  if (s.mode === "assault" && armyValue < Math.max(RETREAT_ARMY_VALUE, s.waveValue * 0.25)) s.mode = "buildup";
+  if (s.mode === "assault" && strength < Math.max(RETREAT_ARMY_VALUE, s.waveValue * 0.25)) s.mode = "buildup";
   // Last Stand: there is no enemy base to raid or assault — defend
   if (w.survival) s.mode = "buildup";
 
@@ -824,7 +831,10 @@ export function tickAi(w: World, faction: Faction, s: AiState): Command[] {
   for (const id of goliathHolds(w, s)) used.add(id);
   // (a free-for-all from 12:00: our Goliaths walking with the waves march on the focus's base once
   // they and the army outgun what holds it, ai/goliath.ts planPush; the army gathers on the lead one)
-  const push = planPush(w, faction, s, { focus, seen, armyValue, mode: s.mode, enemyHq: enemyHqKnown ?? null, enemyHome });
+  const push = planPush(w, faction, s, {
+    focus, seen, armyValue, mode: s.mode, enemyHq: enemyHqKnown ?? null, enemyHome,
+    rivals: multi ? rivalsOf(w, faction).filter((r) => !isOut(w, r)).map((r) => ({ faction: r, home: homeOf(w, faction, r, origin) })) : []
+  });
   const staging = push ? { x: push.lead.x, y: push.lead.y } : towardEnemy(w, hqC, 9, enemyHqPos);
   cmds.push(
     ...planGoliaths(w, faction, s, {
