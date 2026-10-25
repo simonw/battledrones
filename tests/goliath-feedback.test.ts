@@ -501,7 +501,9 @@ describe("Goliath chatter stays lean", () => {
     expect(mins).toBeGreaterThan(2);
     expect(delivered.some((d) => /goliath/.test(d.key))).toBe(true); // it does talk about them…
     expect(delivered.length / mins).toBeLessThan(6.5); // …within the same budgets as any battle
-    expect(max60(delivered)).toBeLessThanOrEqual(10);
+    // (one over a battle without them, voices.test.ts: with the anchored Goliaths' trickle the armies run bigger, and the
+    // minute this one dies has its weapons going down one by one and the HQ under fire, warnings the budget never drops)
+    expect(max60(delivered)).toBeLessThanOrEqual(11);
     expect(banners.length / mins).toBeLessThan(2.5);
     expect(max60(banners)).toBeLessThanOrEqual(6);
   });

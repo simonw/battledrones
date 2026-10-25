@@ -473,13 +473,14 @@ export function nearestReachableResource(
   return null;
 }
 
-/** Passive HQ income so no side can be left permanently broke. */
+/** Passive income so no side can be left permanently broke: every HQ's, and every anchored Goliath's (half an Uplink's). */
 export function tickTrickle(w: World): void {
   if ((w.tick + 1) % TICK_RATE !== 0) return; // once per full second
   for (const b of w.buildings.values())
     if (b.kind === "hq") {
       w.factions[b.faction].scrap += (rulesOf(w).hqTrickle ?? ECONOMY.hqTrickle) * incomeOf(w, b.faction);
     }
+  for (const u of w.units.values()) if (isAnchored(u)) w.factions[u.faction].scrap += GOLIATH.trickle * incomeOf(w, u.faction);
 }
 
 /** Distance from a point to a drop site's footprint (0 inside). */
@@ -554,7 +555,9 @@ export function tickHarvest(w: World): void {
       if (!isResource(w, i)) {
         const next = nearestReachableResource(w, u.x, u.y, u.faction);
         if (!next) {
-          u.order = { type: "idle" };
+          // the last field has run dry: bring home what's in the hold first, then stand down
+          if (u.cargo > 0) o.phase = "toBase";
+          else u.order = { type: "idle" };
           continue;
         }
         o.fieldX = next.x;
@@ -571,7 +574,8 @@ export function tickHarvest(w: World): void {
             o.fieldX = next.x;
             o.fieldY = next.y;
             u.path = null;
-          } else u.order = { type: "idle" };
+          } else if (u.cargo > 0) o.phase = "toBase"; // (nothing else to mine: unload what it has)
+          else u.order = { type: "idle" };
         }
       }
     } else if (o.phase === "harvesting") {

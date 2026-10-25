@@ -29,7 +29,7 @@ export interface Rules {
   /** Scrap each side starts with. */
   startScrap: number;
   /**
-   * Multiplier on harvested scrap and HQ trickle, on top of
+   * Multiplier on harvested scrap and the trickles (HQ, anchored Goliath), on top of
    * `FactionState.incomeMult` (which the AI rewrites every tick).
    */
   incomeMult: number;

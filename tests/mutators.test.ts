@@ -340,10 +340,12 @@ describe("infantry mutators", () => {
 
   it("under Airborne every personality keeps its Condor busy: an Assembly Bay for squads, and drop after drop", () => {
     // (how many drops one side gets in swings with the run: a base under attack keeps its
-    // squads busy at home. So: both fly, every match, and drop after drop between them)
+    // squads busy at home. So: both fly, every match, and drop after drop between them.
+    // Two matches that differ: on a fixed map the seed hardly moves the opening, so the
+    // commanders' own seeds go with it; with theirs fixed, both seeds played one match)
     for (const seed of [3, 4]) {
       const w = createMapWorld("frostbite", { seed, mutators: ["airborne"] });
-      const ai = { blue: createAiState("skyforce", "normal", 1), red: createAiState("airswarm", "normal", 2) };
+      const ai = { blue: createAiState("skyforce", "normal", seed), red: createAiState("airswarm", "normal", seed + 1) };
       const bays = { blue: 0, red: 0 } as Record<Faction, number>;
       const drops = { blue: 0, red: 0 } as Record<Faction, number>;
       const home = perSide((f) => hqOf(w, f)!);

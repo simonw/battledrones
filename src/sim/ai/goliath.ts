@@ -38,6 +38,7 @@ import {
 import { airliftBusy } from "./airlift";
 import type { AiMode, AiState, Difficulty, StrategyName } from "./commander";
 import { dropCondorId, inMap, route } from "./condor";
+import { FFA_TACTICS, ffaTactic } from "./ffa";
 import { AA_COVER, USELESS, aaSources, aaStrengthAt, aaWeight, effectivenessVs, type Sighting } from "./intel";
 import { cos, sin } from "../fmath";
 
@@ -70,6 +71,9 @@ import { cos, sin } from "../fmath";
  * - SIEGE: Rush and Ironclad Goliaths fall in with a wave going by their
  *   post and walk a few tiles behind its lead — never alone into the
  *   enemy's base.
+ * - THE PUSH (a free-for-all, ai/ffa.ts): from 12:00 the Goliaths walking
+ *   with the waves march on the focus rival's base, the army gathered on
+ *   the lead one, once together they outgun what holds it (planPush).
  * - HUNTS: enemy Goliaths are always in sight; idle units that can hurt one
  *   strike it when they outweigh what it can still fire (its Menders first,
  *   and sooner while a weapon is down), and anti-air goes for a Condor
@@ -108,10 +112,12 @@ export const GOLIATH_AI = {
   /**
    * Field scrap (crystal at its worth) that must be left on our side of the map
    * for a Gantry: a mobile base pays only with fields to work. (The Proving
-   * Grounds hold ~13k a side by 4:00 and run dry by 9:00: Goliaths there only
-   * dragged short matches into 25-minute stalls; the bigger maps hold 25–70k.)
+   * Grounds hold ~9k a side by 4:00 and run dry by 9:00: Goliaths there only
+   * dragged short matches into 25-minute stalls; the bigger maps hold 17–50k.)
+   * Like every field amount here, 70% of what it was tuned as through v14,
+   * when a tile held 1500 (ECONOMY.scrapPerTile): the same fields, mined as far.
    */
-  gantryFields: 15000,
+  gantryFields: 10500,
   /** Goliaths alive or on the cradle, at most. */
   max: { easy: 1, normal: 2, hard: 2 } as Record<Difficulty, number>,
   /**
@@ -128,7 +134,7 @@ export const GOLIATH_AI = {
   /** A field within this many tiles of one of our drop-offs is served already. */
   siteServed: 8,
   /** Scrap a field must hold (crystal at its worth) to be worth a Goliath's walk. */
-  siteMin: 2200,
+  siteMin: 1540,
   /** Fields this close to the enemy HQ are theirs. */
   enemyHome: 16,
   /** Known enemy buildings this close to a field make it theirs. */
@@ -136,7 +142,7 @@ export const GOLIATH_AI = {
   /** A site within a known enemy defence's range plus this is under its guns. */
   defenceGap: 3,
   /** Pack up and move on once the field in reach holds less than this. */
-  leaveBelow: 500,
+  leaveBelow: 350,
   /** Tiles from the field a site may lie. */
   siteReach: 4.5,
   /** Island relays: a site this far from the relay at least (off its platform and its capture ring)… */
@@ -179,7 +185,7 @@ export const GOLIATH_AI = {
     ironclad: ["turret", "depot", "sam-site"]
   } as Record<StrategyName, BuildingKind[]>,
   /** A field must still hold this much for an outpost Depot (it serves the field after the Goliath moves on). */
-  depotMin: 3000,
+  depotMin: 2100,
   /** A SAM site only once this much enemy air has been seen (Flak-weighted ai/commander seenAir). */
   samAir: 2,
   /** Seconds between outposts… */
@@ -221,6 +227,36 @@ export const GOLIATH_AI = {
   /** …once within this many tiles of the enemy HQ. */
   deep: 18,
 
+  /**
+   * A free-for-all's push (planPush), from `lateSiege`: our Goliaths walking with the waves
+   * and the army march on the focus's base once they outgun what holds it (its firepower
+   * in sight and its known armed buildings within `danger` tiles) this many times over…
+   * (Four Normal AIs under the Armada, 11 seeds of two lineups: with it from 12:00 every game
+   * was decided by 35:00, in 18–21 min on average, against 3 without it; from 0:00 it decided
+   * them in the 3:00–9:00 brawl instead, mostly for Ironclad and Rush, whose spare Goliath
+   * walks from the start.)
+   */
+  pushEdge: 1.5,
+  /** …less this much each minute after `lateSiege` (a stalemate wears the edge thin)… */
+  pushDecay: 0.025,
+  /** …down to this… */
+  pushFloor: 1.05,
+  /** …and once on its way, it marches on while they outgun it this many times over (or by the edge, once that is lower: from 28:00). */
+  pushHold: 1.1,
+  /** The waves go, at the push's target, once the lead Goliath is this close to it (tiles). */
+  pushNear: 12,
+  /**
+   * A stretch with no push of ours this many minutes long (past `lateSiege`)… (ai/ffa.ts pushStall:
+   * three evenly matched sides each outgun the others' bases 0.8–1.0 times, under any edge above 1)
+   */
+  stallAfter: 2,
+  /** …wears the edge down this much more a minute, past `pushFloor`… */
+  stallDecay: 0.1,
+  /** …to this at the least. */
+  stallFloor: 0.75,
+  /** A Goliath parked this long (s) at the staging point, no push and no wave out, digs in there (ai/ffa.ts digInWaiting). */
+  waitDig: 20,
+
   /** A walk this many times the straight line (and `liftGain` tiles longer) is a lift if two Condors are free. */
   liftDetour: 1.8,
   liftGain: 20,
@@ -253,7 +289,7 @@ export const GOLIATH_AI = {
 };
 
 type P = { x: number; y: number };
-type Phase = "muster" | "march" | "lift" | "dig" | "hold" | "pack" | "siege" | "retreat" | "guard";
+type Phase = "muster" | "march" | "lift" | "dig" | "hold" | "pack" | "siege" | "retreat" | "guard" | "wait";
 
 interface Site {
   kind: "field" | "relay" | "front";
@@ -271,6 +307,8 @@ interface Site {
 interface Plan {
   phase: Phase;
   since: number;
+  /** Phase siege: the tick it came to a stop at the staging point, no push and no wave out (it digs in after GOLIATH_AI.waitDig). */
+  parked?: number;
   site: Site | null;
   /** Where it goes after packing up. */
   next: Phase;
@@ -679,6 +717,8 @@ export interface GoliathContext {
   guardPoint: P;
   /** We still have an HQ. */
   hasHq: boolean;
+  /** A free-for-all's push under way (planPush): where our Goliaths walking with the waves march. */
+  push?: P | null;
 }
 
 /** Known enemy defences covering (x, y) (range + GOLIATH_AI.defenceGap). */
@@ -1134,7 +1174,7 @@ export function planGoliaths(w: World, faction: Faction, s: AiState, ctx: Goliat
   if (goliaths.length === 0) return cmds;
   // with no HQ (lost, or Nomads) one Goliath is the base: the first dug in (else the first);
   // any other plays as if the HQ stood
-  const base = ctx.hasHq ? null : goliaths.find(isAnchored) ?? goliaths[0]!;
+  const base = ctx.hasHq ? null : baseGoliathOf(s, goliaths) ?? goliaths[0]!;
   const love = loveMood(w, ctx, goliaths);
   for (const g of goliaths) {
     let plan = m.plans.get(g.id);
@@ -1449,7 +1489,11 @@ function step(w: World, faction: Faction, s: AiState, g: Unit, plan: Plan, ctx: 
         setPhase(w, plan, "muster");
         return;
       }
-      const company = value(ctx.army.filter((u) => u.kind !== "mender" && dist(u.x, u.y, g.x, g.y) <= 8));
+      let company = value(ctx.army.filter((u) => u.kind !== "mender" && dist(u.x, u.y, g.x, g.y) <= 8));
+      // (a free-for-all: our other walking Goliaths beside it are company too — three marching
+      // together don't turn back for want of an escort)
+      if (ffaTactic(w, "company"))
+        for (const o of goliathsOf(w, faction)) if (o.id !== g.id && canWalk(o) && dist(o.x, o.y, g.x, g.y) <= 8) company += threatValue(o);
       const deep = dist(g.x, g.y, ctx.enemyHqPos.x, ctx.enemyHqPos.y) < GOLIATH_AI.deep;
       if (deep && company < GOLIATH_AI.company) {
         // alone in their base: back to the nearest group of ours (or the staging point)
@@ -1469,10 +1513,44 @@ function step(w: World, faction: Faction, s: AiState, g: Unit, plan: Plan, ctx: 
         const back = Math.max(0.5, dist(lead.x, lead.y, ctx.hqC.x, ctx.hqC.y));
         goal = { x: lead.x + ((ctx.hqC.x - lead.x) / back) * GOLIATH_AI.behind, y: lead.y + ((ctx.hqC.y - lead.y) / back) * GOLIATH_AI.behind };
       }
+      // (a free-for-all's push: it marches on the target, the army gathering on the lead Goliath)
+      if (ctx.push) goal = { x: ctx.push.x, y: ctx.push.y };
+      // (a free-for-all from 12:00: stopped at the staging point with no push and no wave out, it digs
+      // in there meanwhile, for its trickle, until one comes: ai/ffa.ts digInWaiting)
+      if (!ctx.push && !lead && ffaTactic(w, "digInWaiting") && pastLateSiege(w) && dist(g.x, g.y, goal.x, goal.y) <= 2) {
+        plan.parked ??= w.tick;
+        if (w.tick - plan.parked >= GOLIATH_AI.waitDig * TICK_RATE && anchorBlocker(w, g) === null) {
+          cmds.push({ type: "anchor", faction, unitIds: [g.id] });
+          plan.parked = undefined;
+          setPhase(w, plan, "wait");
+        }
+        return;
+      }
+      plan.parked = undefined;
       if (dist(g.x, g.y, goal.x, goal.y) <= 2 || !walkable(w, g, goal)) return;
       const o = g.order;
       if (o.type === "attackMove" && dist(o.x, o.y, goal.x, goal.y) < 2) return;
       cmds.push({ type: "attackMove", faction, unitIds: [g.id], x: goal.x, y: goal.y });
+      return;
+    }
+    case "wait": {
+      // dug in at the staging point (ai/ffa.ts digInWaiting): a push packs it up to go with it
+      if (gs.mode === "walking") {
+        setPhase(w, plan, "siege"); // (the anchor didn't take)
+        return;
+      }
+      if (gs.mode !== "anchored") return; // (still digging in)
+      if (!ctx.hasHq) {
+        // the base gone, it is the base now: it holds here
+        plan.site = { kind: "front", at: { x: g.x, y: g.y }, field: null, value: 0, score: 0, lift: false };
+        setPhase(w, plan, "hold");
+        return;
+      }
+      if (ctx.push) {
+        cmds.push({ type: "packUp", faction, unitIds: [g.id] });
+        plan.next = "siege";
+        setPhase(w, plan, "pack");
+      }
       return;
     }
     case "retreat": {
@@ -1588,6 +1666,23 @@ function keepEscorts(w: World, faction: Faction, s: AiState, g: Unit, plan: Plan
   if (ctx.threatened && ctx.hasHq) {
     plan.escorts = [];
     return;
+  }
+  // (a free-for-all from 12:00: an escort beyond what's wanted now — taken on for a march, the
+  // Goliath home again or dug in at a field — stands down, the nearest kept; else it stood guard
+  // all game, never staged, launched or sent on a hunt. Not one walking with the waves: parked at
+  // the staging point it counts as home, yet its escort is the company it marches with on a push,
+  // and stripped there the army went into the rivals' guns in small waves instead)
+  if (ffaTactic(w, "escortTrim") && pastLateSiege(w) && plan.phase !== "siege" && value(escorts) > want) {
+    const keep = new Set<number>();
+    let v = 0;
+    for (const u of [...escorts].sort((a, b) => dist(a.x, a.y, g.x, g.y) - dist(b.x, b.y, g.x, g.y) || a.id - b.id)) {
+      if (v >= want) break;
+      keep.add(u.id);
+      v += UNITS[u.kind].cost;
+    }
+    // (in their old order: the rest keep their posts)
+    escorts.splice(0, escorts.length, ...escorts.filter((u) => keep.has(u.id)));
+    plan.escorts = escorts.map((u) => u.id);
   }
   let have = value(escorts);
   const hasAa = escorts.some((u) => aaWeight(UNITS[u.kind]) >= AA_COVER);
@@ -1819,6 +1914,180 @@ function liftStep(w: World, faction: Faction, s: AiState, g: Unit, plan: Plan, c
     plan.waypoint = null;
   }
   cmds.push({ type: "unload", faction, unitIds: [g.id], x: goal!.x, y: goal!.y });
+}
+
+// --- the push (a free-for-all) ---------------------------------------------
+
+/** What a free-for-all's push marches on: the focus rival's base Goliath, or its HQ. */
+export interface PushTarget extends P {
+  id: number;
+  /** Its HQ (a classic free-for-all), not a Goliath. */
+  building: boolean;
+}
+
+export interface PushContext {
+  /** The rival we're out to beat (none in a duel: no push). */
+  focus: Faction | null;
+  seen: Unit[];
+  armyValue: number;
+  mode: AiMode;
+  /** The focus's HQ, where we know it stands. */
+  enemyHq: KnownBuilding | null;
+  /** The focus's home corner (where its HQ stands, or would). */
+  enemyHome: P;
+  /** Every rival still in, and its home corner (ai/ffa.ts pushAnyRival: the push may go at any of them). */
+  rivals: { faction: Faction; home: P }[];
+}
+
+/**
+ * A free-for-all's push (ai/ffa.ts). From GOLIATH_AI.lateSiege, in an
+ * assault, our Goliaths walking with the waves (phase siege, or dug in at the
+ * staging point to wait: phase wait; at GOLIATH_AI.siegeRetreat health or
+ * better) and the whole army march on the focus's base once together they
+ * outgun what holds it (defenceAt) GOLIATH_AI.pushEdge times over, an edge
+ * that wears down to pushFloor as the match drags on (and on below it, to
+ * stallFloor, through a stretch with no push of ours: FFA_TACTICS.pushStall),
+ * and pushHold once they're on their way. Outgunned at the focus's, they go
+ * at the nearest other rival's base they do outgun, which becomes the focus
+ * (FFA_TACTICS.pushAnyRival). A base is
+ * its HQ where we know it stands (FFA_TACTICS.pushHq: a classic
+ * free-for-all), else its base Goliath: the first dug in, nearest its home
+ * corner (a Goliath is always in sight). One no walker of ours can walk to
+ * (across the water, or on a lift) is passed over for the next; the first
+ * they can reach decides (outgunned there, no push), and with none left the
+ * push is off: the Goliaths walk with the waves as before.
+ *
+ * Returns the target and the lead walker (the nearest that can get there:
+ * the army gathers on it, and the waves go once it is GOLIATH_AI.pushNear
+ * from the target), or null. The target is noted in `s.push`: the focus
+ * holds while a push is on (commander.ts pickFocus), so a march isn't
+ * turned round halfway by the focus moving on.
+ */
+export function planPush(w: World, faction: Faction, s: AiState, ctx: PushContext): { target: PushTarget; lead: Unit } | null {
+  const push = findPush(w, faction, s, ctx);
+  // (only once there has been a push: a duel's AiState is never touched)
+  if (push || s.push !== undefined) s.push = push?.target.id;
+  return push;
+}
+
+function findPush(w: World, faction: Faction, s: AiState, ctx: PushContext): { target: PushTarget; lead: Unit } | null {
+  if (!ctx.focus || !ffaTactic(w, "push") || ctx.mode !== "assault" || !pastLateSiege(w)) return null;
+  // (rules with HQs, a classic free-for-all: only by its own switch)
+  if (!goliathBase(w) && !FFA_TACTICS.pushHq) return null;
+  const m = memos.get(s);
+  if (!m) return null;
+  // (one dug in at the staging point to wait counts: it packs up and goes, ai/ffa.ts digInWaiting)
+  const walkers = goliathsOf(w, faction)
+    .filter((g) => ((m.plans.get(g.id)?.phase === "siege" && canWalk(g)) || waiting(m, g)) && hpShare(g) >= GOLIATH_AI.siegeRetreat)
+    .sort(byId);
+  // (a stretch with no push of ours: since the last one, or 12:00)
+  if (s.push !== undefined || s.pushIdle === undefined) s.pushIdle = w.tick;
+  if (walkers.length === 0) return null;
+  const minutes = w.tick / TICK_RATE / 60 - GOLIATH_AI.lateSiege;
+  const idle = (w.tick - s.pushIdle) / TICK_RATE / 60;
+  const steady = Math.max(GOLIATH_AI.pushFloor, GOLIATH_AI.pushEdge - GOLIATH_AI.pushDecay * minutes);
+  // (no push for a while: the edge wears on down, past the floor, so one of three even sides goes at last)
+  const edge = ffaTactic(w, "pushStall")
+    ? Math.max(Math.min(steady, GOLIATH_AI.stallFloor), steady - GOLIATH_AI.stallDecay * Math.max(0, idle - GOLIATH_AI.stallAfter))
+    : steady;
+  // each rival's best target any of ours can walk to: the focus's first, then (pushAnyRival) the others'
+  const others = ffaTactic(w, "pushAnyRival") ? ctx.rivals.map((r) => r.faction).filter((f) => f !== ctx.focus) : [];
+  const sides = [ctx.focus, ...others];
+  let best: { target: PushTarget; able: Unit[]; side: Faction; d: number } | null = null;
+  for (const side of sides) {
+    for (const target of pushTargets(w, faction, ctx, side)) {
+      const able = walkers.filter((g) => walkable(w, g, target));
+      if (able.length === 0) continue; // (none of ours can walk there: the next)
+      const ours = ctx.armyValue + able.reduce((v, g) => v + threatValue(g), 0);
+      const over = ours / Math.max(1, defenceAt(w, faction, ctx.seen, target));
+      const need = s.push === target.id ? Math.min(edge, GOLIATH_AI.pushHold) : edge;
+      const d = Math.min(...able.map((g) => dist(g.x, g.y, target.x, target.y)));
+      // (the one marching on stays the choice while it holds; else the focus's base if we outgun it,
+      // else the nearest other rival's we outgun)
+      if (over >= need && (!best || s.push === target.id || (s.push !== best.target.id && best.side !== ctx.focus && d < best.d)))
+        best = { target, able, side, d };
+      break; // (a rival's best target only)
+    }
+  }
+  if (!best) return null;
+  // marching on another rival's base: it is the focus now (pickFocus holds it while the push lasts)
+  if (best.side !== ctx.focus) s.focus = best.side;
+  const target = best.target;
+  const lead = best.able.sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y) || a.id - b.id)[0]!;
+  return { target, lead };
+}
+
+/** Goliath `g` dug in (or digging in) at the staging point, waiting for a push or a wave (ai/ffa.ts digInWaiting). */
+const waiting = (m: Memo, g: Unit): boolean => m.plans.get(g.id)?.phase === "wait" && !isLifted(g);
+
+/**
+ * With no HQ, the base Goliath among `goliaths` (by id): the first dug in, not counting one dug in
+ * at the staging point only to wait (a base there would drag the staging point on with it), unless
+ * no other is.
+ */
+export function baseGoliathOf(s: AiState, goliaths: readonly Unit[]): Unit | undefined {
+  const m = memos.get(s);
+  return goliaths.find((g) => isAnchored(g) && !(m && waiting(m, g))) ?? goliaths.find(isAnchored);
+}
+
+/**
+ * A free-for-all's walking might: what our Goliaths that can walk with the waves (walking, or dug
+ * in to wait for them) can still fire, at GOLIATH_AI.siegeRetreat health or better. From 12:00
+ * it counts toward the strength for an assault (commander.ts; ai/ffa.ts goliathMight).
+ */
+export function goliathMight(w: World, faction: Faction, s: AiState): number {
+  const m = memos.get(s);
+  let v = 0;
+  for (const g of goliathsOf(w, faction))
+    if ((canWalk(g) || (!!m && waiting(m, g))) && hpShare(g) >= GOLIATH_AI.siegeRetreat) v += threatValue(g);
+  return v;
+}
+
+/**
+ * What a push may march on, best first: the focus's HQ where we know it
+ * stands (pushHq), else its Goliaths (not one in the air on a lift), dug in
+ * first, nearest its home corner.
+ */
+function pushTargets(w: World, faction: Faction, ctx: PushContext, side: Faction): PushTarget[] {
+  const hq = side === ctx.focus ? ctx.enemyHq : knownBuildings(w, faction).find((kb) => kb.kind === "hq" && kb.faction === side) ?? null;
+  if (hq) {
+    if (!FFA_TACTICS.pushHq) return [];
+    return [{ id: hq.id, ...kbCentre(hq), building: true }];
+  }
+  const home = side === ctx.focus ? ctx.enemyHome : ctx.rivals.find((r) => r.faction === side)?.home ?? ctx.enemyHome;
+  return ctx.seen
+    .filter((e) => e.faction === side && !!e.goliath && !isLifted(e))
+    .sort(
+      (a, b) =>
+        (isAnchored(b) ? 1 : 0) - (isAnchored(a) ? 1 : 0) || dist(a.x, a.y, home.x, home.y) - dist(b.x, b.y, home.x, home.y) || a.id - b.id
+    )
+    .map((e) => ({ id: e.id, x: e.x, y: e.y, building: false }));
+}
+
+/**
+ * What holds a spot: the enemy firepower we see within GOLIATH_AI.danger of
+ * it (threatValue: a Goliath by what it can still fire), and the known
+ * armed buildings there, at their price.
+ */
+function defenceAt(w: World, faction: Faction, seen: readonly Unit[], p: P): number {
+  let v = enemyNear(seen, p, GOLIATH_AI.danger);
+  for (const kb of knownBuildings(w, faction)) {
+    const c = kbCentre(kb);
+    if (BUILDINGS[kb.kind].dps > 0 && dist(c.x, c.y, p.x, p.y) <= GOLIATH_AI.danger) v += BUILDINGS[kb.kind].cost;
+  }
+  return v;
+}
+
+/**
+ * Is the match past GOLIATH_AI.lateSiege? A free-for-all's stalemate tactics
+ * (ai/ffa.ts: the push, wave hygiene, the escort trim, the calldown aim) start
+ * there, and leave the opening's four-way brawl as it was.
+ */
+export const pastLateSiege = (w: World): boolean => w.tick >= GOLIATH_AI.lateSiege * 60 * TICK_RATE;
+
+/** Is Goliath `id` walking with the waves (phase siege) by its plan? (commander.ts counts it toward a staged wave.) */
+export function sieging(s: AiState, id: number): boolean {
+  return memos.get(s)?.plans.get(id)?.phase === "siege";
 }
 
 // --- hunting enemy Goliaths ----------------------------------------------

@@ -328,10 +328,14 @@ export const ECONOMY = {
   harvestRate: 21,
   /** Scrap transferred per second while unloading at a drop-off. */
   unloadRate: 140,
-  /** Scrap in a fresh scrap-field tile. */
-  scrapPerTile: 1500,
-  /** Raw crystal in a fresh crystal tile… */
-  crystalPerTile: 1200,
+  /**
+   * Scrap in a fresh scrap-field tile. (1500 through v14, when fields were kept as whole numbers and a
+   * tile gave up 3 for every 2.1 hauled, so 1050 is what one always yielded, and as fast: the pacing
+   * the game was tuned to, now with every scrap of it counted.)
+   */
+  scrapPerTile: 1050,
+  /** Raw crystal in a fresh crystal tile (1200 through v14, for the same reason)… */
+  crystalPerTile: 840,
   /** …and each unit of it mined is worth this much scrap in the hold. */
   crystalValue: 1.6,
   /** New buildings must be placed within this range of a friendly building. */
@@ -557,6 +561,12 @@ export const GOLIATH = {
   footprint: 2,
   /** Anchored: buildings may go up this far (tiles) from its centre to their footprint, as outposts. */
   buildRing: 3,
+  /**
+   * Anchored: scrap per second it salvages on its own (× the side's income, as the HQ's trickle):
+   * half an Uplink's pay, so a side with no HQ (the Armada, Nomads, an HQ lost) isn't left with
+   * nothing once the fields run dry.
+   */
+  trickle: OBJECTIVES.uplink.income / 2,
   /** Seconds a repaired weapon takes to reboot… */
   reboot: 2.5,
   /** …once HP is back this share of max above the line where it went offline (no flicker at the line). */
