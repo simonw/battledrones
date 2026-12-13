@@ -350,6 +350,8 @@ export function bridgeGeometry(w: World, colour: number, steel: boolean): { geo:
       const px = x + Math.sign(ox) * KW * 0.55;
       const pz = z + Math.sign(oz) * KW * 0.55;
       b.box(0.09, steel ? 0.36 : 0.27, 0.09, [px, steel ? 0.18 : 0.135, pz], steel ? tone(0.8) : tone(0.5));
+      if (n === 1)
+        b.box(0.106, 0.058, 0.106, [px, steel ? 0.39 : 0.30, pz], 0xffb738, { glow: 1.4 });
       // a pile under each outer corner, down into the river
       if (n === 1) b.box(0.13, 0.9, 0.13, [x + Math.sign(ox) * 0.12, -0.55, z + Math.sign(oz) * 0.12], steel ? 0x2a2a2c : 0x4a3a2c);
     }
@@ -394,8 +396,12 @@ function slantedBridge(b: ModelBuilder, r: BridgeRun, spans: DeckSpan[], tone: (
     }
     // posts about a tile apart, one at each end
     const nPost = Math.max(1, Math.round(hl * 2));
-    for (let k = 0; k <= nPost; k++)
-      b.box(0.09, steel ? 0.36 : 0.27, 0.09, P(-hl + 0.05 + (k * (hl * 2 - 0.1)) / nPost, steel ? 0.18 : 0.135, v), steel ? tone(0.8) : tone(0.5), yaw);
+    for (let k = 0; k <= nPost; k++) {
+      const u = -hl + 0.05 + (k * (hl * 2 - 0.1)) / nPost;
+      b.box(0.09, steel ? 0.36 : 0.27, 0.09, P(u, steel ? 0.18 : 0.135, v), steel ? tone(0.8) : tone(0.5), yaw);
+      if (k === 0 || k === nPost || k % 2 === 0)
+        b.box(0.106, 0.058, 0.106, P(u, steel ? 0.39 : 0.30, v), 0xffb738, { glow: 1.4, ...yaw });
+    }
     // abutments where it meets each bank (their tops under the deck, so nothing is coplanar)
     b.box(0.4, 0.4, hw * 2 + 0.12, P(s * (hl + 0.1), -0.025 - 0.2, 0), steel ? 0x3a3634 : 0x6a655c, yaw);
   }

@@ -1,3 +1,8 @@
+import "@fontsource/barlow/latin-600.css";
+import "@fontsource/barlow-condensed/latin-700.css";
+import "@fontsource/barlow-condensed/latin-800.css";
+import "./ui/launch.css";
+import { mark, wordmark } from "./ui/marks";
 import { DIFFICULTY, type Difficulty } from "./sim/ai/commander";
 import { MAPS, isKnownMapId, mapById } from "./sim/maps";
 import { BIOMES, RANDOM_MAP_SIZE, RANDOM_PREFIX, isRandomMapId, parseRandomMapId, randomMapId, rollRandomMapId, seedCode, seedFromText } from "./sim/mapgen";
@@ -292,25 +297,31 @@ function showMenu(linkedMap?: string | null): void {
   menu.className = "menu";
   const diffs = Object.keys(DIFFICULTY) as Difficulty[];
   menu.innerHTML = `
-    <div class="keyart"></div>
-    <button class="round menu-mute" id="menu-mute" title="Mute all">🔊</button>
+    <div class="keyart" aria-hidden="true" style="background-image:url(assets/ui/afterglow.webp)">
+      ${Array.from({ length: 26 }, (_, i) => `<i style="left:${i * 2.4}%; animation-delay:-${(i*7)%13}s; animation-duration:${5+i%8}s"></i>`).join("")}
+    </div>
+    <div class="profile">
+      <button class="rankbadge" id="rankbadge" title="Career"></button>
+      <button class="menu-mute" id="menu-mute"></button>
+    </div>
+    <div class="hangar">
+      <h1>${wordmark}</h1>
+      <button id="afterglow">
+        ${mark("mech")}<span><b>Afterglow</b><em>Arcade</em><small>Pilot a Goliath. Break the swarm.</small></span>${mark("arrow")}
+      </button>
+    </div>
     <div class="menu-inner">
-      <h1 class="logo">BATTLE<br/><span>DRONES</span></h1>
-      <div class="menu-side" id="menuside">
-        <button class="rankbadge" id="rankbadge"></button>
-        <div class="dailyop" id="dailyop"></div>
-        <button class="mutbtn side"></button>
+      <div class="seg modes" id="gmode">
+        <button data-m="skirmish">${mark("duel")}Skirmish</button>
+        <button data-m="survival">${mark("shield")}Last Stand</button>
+        <button data-m="ops">${mark("ops")}Ops</button>
       </div>
       <p class="sub" id="sub"></p>
-      <div class="seg modes" id="gmode">
-        <button data-m="skirmish">⚔ Skirmish</button>
-        <button data-m="survival">🛡 Last Stand</button>
-        <button data-m="ops">🎖 Ops</button>
-      </div>
       <p class="lsbest" id="lsbest" hidden></p>
       <p class="lsbest opsum" id="opsum" hidden></p>
       <div class="maps opcards" id="opcards" hidden></div>
       <p class="blurb opblurb" id="opblurb" hidden></p>
+      <div class="menu-label field-label">Battlefield</div>
       <div class="maps" id="maps">
         ${MAPS.map(
           (m) => `
@@ -354,38 +365,38 @@ function showMenu(linkedMap?: string | null): void {
         <div class="rndrecent" id="rndrecent"></div>
       </div>
       <p class="blurb" id="blurb"></p>
-      <div class="seg" id="diff">
-        ${diffs.map((d) => `<button data-d="${d}">${DIFFICULTY[d].label}</button>`).join("")}
+      <div class="menu-label ai-label">Difficulty</div>
+      <div class="match-rules">
+        <div class="seg" id="diff">
+          ${diffs.map((d) => `<button data-d="${d}">${DIFFICULTY[d].label}</button>`).join("")}
+        </div>
+        <button class="mutbtn main" title="Skirmish mutators"></button>
       </div>
-      <button class="mutbtn main"></button>
       <button class="cta big" id="play">▶ Play</button>
       <div class="row" id="duelrow" hidden>
-        <button class="cta alt" id="play-online" disabled>🌐 Duel a friend online</button>
-        <button class="cta alt" id="play-duel" disabled hidden>🔊 Duel a friend (sound)</button>
+        <button class="cta alt" id="play-online" disabled>${mark("online")}<span></span></button>
+        <button class="cta alt" id="play-duel" disabled hidden>${mark("sound")}Sound duel</button>
       </div>
-      <div class="row">
-        <button class="cta alt" id="play-spectate">🤖 Watch AI vs AI</button>
-        <button class="cta alt" id="play-replay">🎬 Watch a replay</button>
-        <button class="cta alt" id="howto">? How to play</button>
+      <div class="dailyop" id="dailyop"></div>
+      <div class="row utilities">
+        <button class="cta alt" id="play-spectate">${mark("watch")}<span></span></button>
+        <button class="cta alt" id="play-replay">${mark("replay")}Replays</button>
+        <button class="cta alt" id="howto">${mark("help")}How to play</button>
       </div>
       <div class="help" id="helpbox" hidden>${HELP_HTML}</div>
-      <p class="credits">Art generated with OpenAI gpt-image-2.5 · sound synthesised live</p>
+      <p class="credits">Art generated with OpenAI · sound synthesised live</p>
     </div>
   `;
   hud.appendChild(menu);
-  // inline, document-relative URLs keep GitHub Pages subpaths working
-  const art = menu.querySelector<HTMLElement>(".keyart")!;
-  const landscape = window.matchMedia("(orientation: landscape)");
-  const setArt = () =>
-    (art.style.backgroundImage = `url(assets/ui/keyart-${landscape.matches ? "landscape" : "portrait"}.webp)`);
-  setArt();
-  landscape.addEventListener("change", setArt);
-
   // menu music: a gentle take on the selected map's theme, from the first touch
   const biomeOf = (id: string) => mapById(id).biome;
   if (!duelRematch) sfx.unlockOnGesture();
   const muteBtn = menu.querySelector<HTMLButtonElement>("#menu-mute")!;
-  const syncMute = () => (muteBtn.textContent = sfx.muted ? "🔇" : "🔊");
+  const syncMute = () => {
+    muteBtn.innerHTML = mark(sfx.muted ? "muted" : "audio");
+    muteBtn.title = sfx.muted ? "Unmute" : "Mute all";
+    muteBtn.setAttribute("aria-label", muteBtn.title);
+  };
   syncMute();
   const offMute = sfx.onChange(syncMute);
   muteBtn.addEventListener("click", () => sfx.setMuted(!sfx.muted));
@@ -513,6 +524,7 @@ function showMenu(linkedMap?: string | null): void {
     menu.querySelectorAll<HTMLElement>("#maps .mapcard").forEach((el) => {
       el.hidden = !offered(el.dataset.id!);
       el.classList.toggle("on", el.dataset.id === shown);
+      el.setAttribute("aria-pressed", String(el.dataset.id === shown));
       // Last Stand: each map card shows its best for the chosen difficulty
       const badge = el.querySelector<HTMLElement>(".mbest")!;
       const rec = survival ? loadBest(el.dataset.id!, gameMode.difficulty) : null;
@@ -540,8 +552,11 @@ function showMenu(linkedMap?: string | null): void {
       menuBiome = biome;
       music.play("menu", biome);
     }
-    menu.querySelectorAll<HTMLElement>("#diff button").forEach((el) => el.classList.toggle("on", el.dataset.d === gameMode.difficulty));
-    menu.querySelectorAll<HTMLElement>("#gmode button").forEach((el) => el.classList.toggle("on", el.dataset.m === gameMode.mode));
+    menu.querySelectorAll<HTMLElement>("#diff button, #gmode button").forEach((el) => {
+      const on = el.dataset.d === gameMode.difficulty || el.dataset.m === gameMode.mode;
+      el.classList.toggle("on", on);
+      el.setAttribute("aria-pressed", String(on));
+    });
     const m = mapById(shown);
     const blind = gameMode.uncharted && isRandomMapId(shown);
     menu.querySelector("#blurb")!.textContent = blind ? "An unknown battlefield. Scout it to learn its shape." : m.blurb;
@@ -556,7 +571,7 @@ function showMenu(linkedMap?: string | null): void {
           : "Mine scrap. Build your swarm. Destroy the enemy HQ and its Goliaths.";
     // a four-player map: no sound duel (two phones only), and online seats up to four
     duelBtn.hidden = !duelable || four;
-    onlineBtn.textContent = four ? "🌐 Battle friends online (up to 4)" : "🌐 Duel a friend online";
+    onlineBtn.querySelector("span")!.textContent = four ? "Battle friends online (up to 4)" : "Duel a friend online";
     const best = menu.querySelector<HTMLElement>("#lsbest")!;
     best.hidden = !survival;
     if (survival) {
@@ -568,10 +583,10 @@ function showMenu(linkedMap?: string | null): void {
     }
     const sel = ops.selected();
     menu.querySelector("#play")!.textContent = opsMode
-      ? ops.locked(sel) ? "🔒 Locked" : `▶ Op: ${sel.title}`
-      : survival ? "▶ Start Last Stand" : "▶ Play";
+      ? ops.locked(sel) ? "🔒 Locked" : `Op · ${sel.title}`
+      : survival ? "Start Last Stand" : "Play Skirmish";
     menu.querySelector("#play")!.classList.toggle("locked", opsMode && ops.locked(sel));
-    menu.querySelector("#play-spectate")!.textContent = survival ? "🤖 Watch AI defend" : "🤖 Watch AI vs AI";
+    menu.querySelector("#play-spectate span")!.textContent = survival ? "Watch AI defend" : "Watch AI vs AI";
   };
   sync();
   menu.querySelectorAll<HTMLElement>("#maps .mapcard").forEach((el) =>
@@ -678,6 +693,7 @@ function showMenu(linkedMap?: string | null): void {
   menu.querySelector("#howto")!.addEventListener("click", () => {
     const h = menu.querySelector<HTMLElement>("#helpbox")!;
     h.hidden = !h.hidden;
+    if (!h.hidden) h.scrollIntoView({ block: "start" });
   });
 
   // one match per page: a second tap while the full-screen request is
@@ -701,6 +717,28 @@ function showMenu(linkedMap?: string | null): void {
     menu.remove();
     void startGame(feed);
   };
+  const arcade = async (challenge?: { seed: number; score: number }) => {
+    if (starting) return;
+    starting = true;
+    menu.inert = true;
+    if (!challenge) {
+      sfx.unlock();
+      sfx.play("click");
+    }
+    try {
+      const [{ launch }] = await Promise.all([import("./afterglow/game"), challenge ? null : fullscreen.enter()]);
+      launch(challenge);
+      offMute();
+      offUpdate();
+      menu.remove();
+    } catch (error) {
+      console.error(error);
+      starting = false;
+      menu.inert = false;
+      openSheet(menu, "arcade-error", '<p>Afterglow could not load. Check your connection and WebGL support.</p><button class="cta sheet-close">Back</button>');
+    }
+  };
+  menu.querySelector("#afterglow")!.addEventListener("click", () => void arcade());
   menu.querySelector("#play")!.addEventListener("click", () => {
     if (gameMode.mode !== "ops") return void begin(false);
     const op = ops.selected();
@@ -928,6 +966,14 @@ function showMenu(linkedMap?: string | null): void {
     menu.remove();
     void startGame();
     // audio needs a gesture: sfx.unlockOnGesture() (above) starts it on the first touch
+  } else if (!duelRematch) {
+    // A challenge contains only a seed and a self-reported score. Consume
+    // it once, so returning to the main menu leaves the run behind.
+    const link = /^#afterglow=(\d{1,10})\.(\d{1,9})$/.exec(location.hash);
+    if (link && Number(link[1]) <= 0x7fffffff) {
+      history.replaceState(history.state, "", location.pathname + location.search);
+      void arcade({ seed: Number(link[1]), score: Number(link[2]) });
+    }
   }
 }
 

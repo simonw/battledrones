@@ -91,7 +91,16 @@ float fowAt( vec2 p ) { return texture2D( uFowMap, ( p + 1.0 ) / uFowSize ).r; }
 const fragCode = (clouds: boolean) => /* glsl */ `
   {
     vec2 fp = vFowW.xz;
-    ${clouds ? "float cl = texture2D( uCloudMap, fp * 0.032 + uCloudOffset ).r; gl_FragColor.rgb *= 1.0 - cl * uCloudK * uCloudTint;" : ""}
+    ${clouds ? `
+    // Dappled cloud shade. Sky light softens the far edge of the field.
+    if ( uFowSize.x > 2.0 ) {
+      float cl = smoothstep( 0.30, 0.77, texture2D( uCloudMap, fp * 0.022 + uCloudOffset ).r );
+      gl_FragColor.rgb *= 1.0 - cl * uCloudK * uCloudTint;
+      vec3 ray = vFowW - cameraPosition;
+      float depth = -dot( ray, vec3( viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z ) );
+      float farBank = smoothstep( 0.95, 1.26, depth * viewMatrix[1].z / max( 0.01, cameraPosition.y ) );
+      gl_FragColor.rgb = mix( gl_FragColor.rgb, uFowWisp + vec3( 0.3 ), 0.19 * farBank );
+    }` : ""}
     float fw = 0.0;
     if ( uFowOn > 0.5 ) fw = fowAt( fp );
     // visible ground (most of the screen in play) skips the rest
@@ -102,7 +111,11 @@ const fragCode = (clouds: boolean) => /* glsl */ `
       float mist = 0.0;
       if ( fw > 0.5 ) {
         vec2 gp = cameraPosition.xz + ( vFowW.xz - cameraPosition.xz ) * ( cameraPosition.y / max( 0.01, cameraPosition.y - vFowW.y ) );
-        mist = textureLod( uCloudMap, gp * 0.09 + vec2( uTime * 0.005, uTime * -0.0035 ), 0.0 ).r;
+        // Two layers of vapour. Warp the fine eddies with the larger banks.
+        vec2 drift = vec2( uTime * 0.004, uTime * -0.0025 );
+        vec2 bank = textureLod( uCloudMap, gp * 0.033 + drift, 0.0 ).rg;
+        float curl = textureLod( uCloudMap, gp * 0.095 + 0.32 * bank - drift, 1.0 ).g;
+        mist = smoothstep( 0.24, 0.88, 0.64 * bank.x + 0.36 * curl );
         // the shroud's edge billows outward, never in
         fw = min( 1.0, fw + mist * 0.45 * smoothstep( 0.5, 0.6, fw ) * ( 1.0 - smoothstep( 0.86, 0.94, fw ) ) );
       }
@@ -114,9 +127,9 @@ const fragCode = (clouds: boolean) => /* glsl */ `
       vec3 memory = mix( col, dot( col, vec3( 0.3, 0.59, 0.11 ) ) * uFowMemory, 0.5 ) * 0.5;
       float shroud = clamp( fw * 2.2 - 1.1, 0.0, 1.0 );
       col = mix( col, memory, min( 1.0, fw * 2.0 ) );
-      col = mix( col, mix( uFowColor, uFowWisp, mist ), shroud );
+      col = mix( col, mix( uFowColor, uFowWisp, mist * 0.72 ), shroud );
       // a faint mist bank where the shroud meets the known map
-      gl_FragColor.rgb = col + uFowWisp * ( shroud * ( 1.0 - shroud ) * 0.5 );
+      gl_FragColor.rgb = col + uFowWisp * ( shroud * ( 1.0 - shroud ) * 1.12 );
     }
   }
 `;
@@ -178,7 +191,7 @@ const VARIANTS: Record<Variant, VariantSpec> = {
 };
 
 // trees: a per-instance `canopy` (0–1) dissolves the tree above a stump of its trunk (tree space, see canopyMat)
-const CANOPY_VERT_DECL = `\nattribute float canopy;\nvarying float vCanopy;\nvarying float vTreeY;`;
+const CANOPY_VERT_DECL = `\nuniform float uTime;\nattribute float canopy;\nvarying float vCanopy;\nvarying float vTreeY;`;
 const CANOPY_VERT = `\nvCanopy = canopy;\nvTreeY = position.y;`;
 const CANOPY_FRAG_DECL = `\nvarying float vCanopy;\nvarying float vTreeY;`;
 const CANOPY_FRAG = `
@@ -223,6 +236,18 @@ function modelMaterial(v: VariantSpec, elite: boolean, canopy = false, clear = f
       s.vertexShader = s.vertexShader
         .replace("#include <common>", `#include <common>\nattribute float glow;\nvarying float vGlow;${canopy ? CANOPY_VERT_DECL : ""}`)
         .replace("#include <color_vertex>", `#include <color_vertex>\nvGlow = glow;${canopy ? CANOPY_VERT : ""}`);
+      if (canopy) {
+        // Wind rolls across the treetops. Bend each crown in the same world-space direction
+        // regardless of how the individual tree was turned by the scatterer.
+        s.vertexShader = s.vertexShader.replace("#include <begin_vertex>", /* glsl */ `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec2 at = instanceMatrix[3].xz;
+            float wave = sin( dot( at, vec2( 1.25, 0.65 ) ) - uTime * 1.74 );
+            float gust = sin( dot( at, vec2( 1.92, 1.50 ) ) - uTime * 3.26 );
+            vec3 wind = vec3( 0.032, 0.0, 0.018 ) * ( wave + gust * 0.36 );
+            transformed += wind * mat3( instanceMatrix ) * position.y * position.y;
+          #endif`);
+      }
       s.fragmentShader = s.fragmentShader
         .replace(
           "#include <common>",
@@ -245,13 +270,15 @@ function modelMaterial(v: VariantSpec, elite: boolean, canopy = false, clear = f
           // contact shade: walls darken toward the ground they stand on (roofs and lamps don't)
           float wall = 1.0 - max( 0.0, dot( normal, viewMatrix[ 1 ].xyz ) );
           diffuseColor.rgb *= 1.0 - 0.38 * wall * ( 1.0 - smoothstep( -0.02, 0.32, vFowW.y ) ) * ( 1.0 - min( 1.0, vGlow ) );
-          totalEmissiveRadiance += glowBase * vGlow * uGlowK * 1.05 + uFlashColor * ( uFlash + glowBase * uFlashLit );
+          totalEmissiveRadiance += glowBase * vGlow * uGlowK * 1.55 + uFlashColor * ( uFlash + glowBase * uFlashLit );
+          // Cool sky rim on the bevels, kept clear of the dark contact patch.
+          float rim = 1.0 - abs( dot( normal, normalize( vViewPosition ) ) );
+          totalEmissiveRadiance += vec3( 0.12, 0.25, 0.4 ) * rim * rim * smoothstep( 0.03, 0.34, vFowW.y ) * uGlowK;
           diffuseColor.rgb = mix( diffuseColor.rgb, uFlashColor, uFlash * uBleach );
           if ( uSheen > 0.0 ) {
-            float edge = 1.0 - abs( dot( normal, normalize( vViewPosition ) ) );
             float band = fract( ( vFowW.x - vFowW.z ) * 0.35 - uTime * 0.45 );
             float glint = smoothstep( 0.0, 0.04, band ) - smoothstep( 0.04, 0.13, band );
-            totalEmissiveRadiance += uSheenColor * ( uSheen * ( edge * edge + glint * 1.6 ) );
+            totalEmissiveRadiance += uSheenColor * ( uSheen * ( rim * rim + glint * 1.6 ) );
           }`
         );
     }

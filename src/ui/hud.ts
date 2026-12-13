@@ -1,3 +1,5 @@
+import { mountOrders } from "./quick-orders";
+import { mark } from "./marks";
 import { BUILDINGS, ECONOMY, GOLIATH, INFANTRY as INF, LIFELINE, OBJECTIVES, POWERS, TICK_RATE, UNITS } from "../sim/balance";
 import { buildingBlocker, queuesOf, unitBlocker } from "../sim/economy";
 import { Vis } from "../sim/fog";
@@ -293,7 +295,7 @@ export function createHud(api: HudApi): Hud {
       <div class="opspill" id="opspill" hidden></div>
     </div>
     <div class="tl">
-      <button id="btn-menu" class="round" title="Pause (P)">❚❚</button>
+      <button id="btn-menu" class="round" title="Pause (P)">${mark("pause")}</button>
       <button id="btn-mute" class="round" title="Mute all (sound settings in the pause menu)">🔊</button>
     </div>
     <div id="toasts" class="toasts"></div>
@@ -305,7 +307,7 @@ export function createHud(api: HudApi): Hud {
     </div>
     <div class="dock">
       <div class="ctx">
-        <div class="selpanel" id="selpanel" hidden></div>
+        <div class="selrow"><div class="selpanel" id="selpanel" hidden></div></div>
         <div class="chips" id="chips"></div>
       </div>
       <div class="buildbar">
@@ -942,7 +944,7 @@ export function createHud(api: HudApi): Hud {
 
   // --------------------------------------------------------- top buttons ---
   const muteBtn = $<HTMLButtonElement>("#btn-mute");
-  const syncMute = () => (muteBtn.textContent = sfx.muted ? "🔇" : "🔊");
+  const syncMute = () => (muteBtn.innerHTML = mark(sfx.muted ? "muted" : "audio"));
   syncMute();
   // one-tap master mute; the per-bus switches live in the pause menu
   const offMute = sfx.onChange(syncMute);
@@ -1080,6 +1082,9 @@ export function createHud(api: HudApi): Hud {
   let lastClock = "";
   const incomeWindow: { t: number; v: number }[] = [];
 
+  const orders = uncharted || api.ctrl.spectator ? null : mountOrders($(".selrow"),api.ctrl,(msg, at) =>
+    toast(msg, at ? () => api.centerCamera(at.x, at.y) : undefined, at ? "good" : "", 2800)
+  );
   let lastFrame = performance.now();
   function update(dtMs?: number): void {
     const nowMs = performance.now();
@@ -1134,6 +1139,7 @@ export function createHud(api: HudApi): Hud {
     // phones narrower than this get short chip labels so the squad chips fit on one row
     const narrow = window.innerWidth < 400;
     const armed = api.targetChip?.();
+    let canOrder = false;
     if (armed) {
       // a calldown is armed: tap the map to fire it (src/ui/powers.ts)
       chips.push({ id: "target", label: armed.label, cls: "info", on: () => {} });
@@ -1163,10 +1169,18 @@ export function createHud(api: HudApi): Hud {
       // selection, so the row stays one row. A sound duel: as the orders on their way leave them)
       const lifting = ctrl.liftMembers();
       const ahead = ctrl.ahead();
-      const marchers = [...ctrl.selectedUnits].some((id) => {
+      let marchers = false;
+      for (const id of ctrl.selectedUnits) {
         const u = w.units.get(id);
-        return !!u && !isTransport(u.kind) && !lifting.has(id) && !isRooted(ahead.unit(u));
-      });
+        if (!u || isTransport(u.kind) || lifting.has(id)) continue;
+        const pending = ahead.unit(u);
+        if (isRooted(pending)) continue;
+        marchers = true;
+        if (isArmyUnit(u) && pending.order.type !== "board") {
+          canOrder = true;
+          break;
+        }
+      }
       if (marchers && (!narrow || (!unload && !anchor) || ctrl.forceMove))
         chips.push({
           id: "move", label: narrow ? "➜ Move" : "➜ Move only", active: ctrl.forceMove,
@@ -1194,6 +1208,7 @@ export function createHud(api: HudApi): Hud {
         chips.push({ id: "idle", label: `💤 Idle ${idle.length}`, cls: "idle", on: () => ctrl.selectUnits(ctrl.idleArmy()) });
       if (call) chips.push(call);
     }
+    orders?.update(canOrder && !busy && !ctrl.paused && !ctrl.locked && !w.winner);
     renderChips(chips);
     renderSelection();
     // an anchored Goliath selected (or one selected finishing digging in): the
@@ -1417,6 +1432,7 @@ export function createHud(api: HudApi): Hud {
     quad.forEach((p, i) => (i === 0 ? mctx.moveTo(p.x * k, p.y * k) : mctx.lineTo(p.x * k, p.y * k)));
     mctx.closePath();
     mctx.stroke();
+    orders?.pins(mctx, k);
   }
 
   /** Copy replay JSON: the record on the clipboard, and the button says how it went for a moment. */
@@ -1534,6 +1550,7 @@ export function createHud(api: HudApi): Hud {
     destroy() {
       offAnnounce();
       offMute();
+      orders?.destroy();
       layout.destroy();
       offToggles?.();
       window.clearTimeout(bannerTimer);
@@ -1563,6 +1580,7 @@ export const HELP_HTML = `
   <h3>Economy</h3><p>Harvesters mine scrap piles and glowing crystals (worth more) and haul them to your HQ, a Depot or an anchored Goliath. More harvesters, more scrap. Destroyed units leave glinting <b>wrecks</b> worth 30% of their cost (a Last Stand wave's only 5%) for a minute: roll any ground unit over one to salvage it.</p>
   <h3>Building</h3><p>Open <b>Base</b> and tap a structure to construct it. When it's ready, tap it again: a ghost appears on a free spot near your base. Tap the map (or drag the ghost) to move it, then tap the ghost or <b>✓ Place</b> to build. With a mouse, just click the spot. Build buttons marked ⚔ counter enemies you've seen; a tab marked <b>idle</b> has a factory doing nothing.</p>
   <h3>Army</h3><p>Tap a unit to select it, drag-hold (long-press) to box-select, double-tap to grab all of that type on screen. With a mouse, Shift+click adds a unit to the selection or takes it out. Tap the ground to attack-move, tap an enemy to attack. <b>Move only</b> retreats without stopping to fight. <b>💤 Idle</b> grabs units with no orders.</p>
+  <h3>Quick orders</h3><p>Select combat units and tap <b>Orders</b> or press <b>O</b>. Match the numbered destinations to the minimap. Tap a task or press its number to send the eligible units. Tap the confirmation to see the destination. Quick orders are off in Uncharted.</p>
   <h3>Squads</h3><p>Hold a squad chip (<b>1</b>, <b>2</b>, <b>3</b>) to save the selected units into it. Tap it to select them again, double-tap to fly the camera there. It flashes red when a member is hit. Keys: 1–3 select, Ctrl+1–3 (or Shift+1–3) save.</p>
   <h3>Infantry</h3><p>You start every battle with a <b>Trooper Squad</b> by your HQ. The <b>Assembly Bay</b> trains more: <b>Troopers</b> (cheap rifles that hit air too), <b>Rocket Squads</b> (kill Mastodons and Hornets) and, with a Tech Lab, <b>Sniper Teams</b> (delete other infantry, and stay hidden in woods unless they fire or you come within ${INF.concealRadius} tiles). A squad is one unit of several robots: they fall as it takes damage, and it shoots weaker with each one lost. Squads walk through woods and rough ground at full speed, take half damage in woods and capture Uplinks twice as fast, but Mastodons crush them.</p>
   <h3>Condor</h3><p>The Airpad's dropship carries two squads over water, rock and anything else. Select squads and tap the Condor (or select the Condor and tap a squad) to load them; then <b>long-press</b> the map to fly there and drop them, or tap <b>⇣ Unload</b> (key U) to drop them where it is. Shot down over land, its squads bail out hurt; over water or rock they go down with it.</p>

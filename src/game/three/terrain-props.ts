@@ -186,17 +186,18 @@ export function treeGeos(biome: Biome): THREE.BufferGeometry[] {
   const ico = (r: number, at: Vec3, col: number, b: ModelBuilder, sc: Vec3 = [1, 1, 1]) =>
     b.add(new THREE.IcosahedronGeometry(r, 0), at, col, { scale: sc, rot: [at[0] * 3, at[2] * 5, 0] });
   for (let v = 0; v < 6; v++) {
-    const b = new ModelBuilder();
+    const b = new ModelBuilder({ grade: 0.34, ao: [0.52, 0.32] });
     const k = v / 5;
     if (biome === "temperate") {
       if (v % 3 === 2) {
         b.cyl(0.04, 0.06, 0.3, 5, [0, 0.15, 0], 0x4a3626);
-        for (let i = 0; i < 3; i++) b.cone(0.32 - i * 0.07, 0.4, 7, [0, 0.38 + i * 0.22, 0], [0x2c5430, 0x335e34, 0x3b6a3a][i]!);
+        for (let i = 0; i < 3; i++) b.cone(0.32 - i * 0.07, 0.4, 7, [0, 0.38 + i * 0.22, 0], [0x154137, 0x206243, 0x419452][i]!);
       } else {
         b.cyl(0.04, 0.06, 0.42, 5, [0, 0.21, 0], 0x5a4030);
-        ico(0.32, [0, 0.6, 0], [0x3f6a2a, 0x4a7a30, 0x5a8434][v % 3]!, b, [1, 0.85, 1]);
-        ico(0.22, [0.15, 0.72, 0.08], 0x5a8a34, b);
-        ico(0.2, [-0.14, 0.52, -0.1], 0x36602a, b);
+        ico(0.32, [0, 0.6, 0], v === 4 ? 0xa76623 : v === 0 ? 0x257148 : 0x518635, b, [1, 0.85, 1]);
+        ico(0.22, [0.15, 0.72, 0.08], v === 4 ? 0xf6b33c : 0x7fa83e, b);
+        ico(0.2, [-0.14, 0.52, -0.1], v === 4 ? 0x875025 : 0x216342, b);
+        ico(0.17, [-0.13, 0.72, 0.13], v === 4 ? 0xc68124 : 0x91b541, b);
       }
     } else if (biome === "arctic") {
       b.cyl(0.04, 0.06, 0.3, 5, [0, 0.15, 0], 0x3e3228);
@@ -305,6 +306,49 @@ export function treeGeos(biome: Biome): THREE.BufferGeometry[] {
   return out;
 }
 
+// ---------------------------------------------------------- ground cover --
+
+/**
+ * Low clumps of grass on open ground, taller reeds at the water's edge. A blade
+ * is a single triangle with a dark root. Dry and blooming tufts each use one draw
+ * call for the whole map. In the ash fields the tufts are charred and smouldering.
+ */
+export function tuftGeos(biome: Biome): THREE.BufferGeometry[] {
+  const blades = {
+    temperate: [0x8aa83a, 0xb7c651, 0x4f9b52],
+    tropical: [0x1d9c62, 0x6aba37, 0x579c23],
+    desert: [0xbb873a, 0xbdb95a, 0x9f8f46],
+    arctic: [0x859594, 0xb6af90, 0xd3e8f8],
+    volcanic: [0x3a3334, 0x6f3927, 0x201a2a]
+  }[biome];
+  return [0, 1].map((v) => {
+    const b = new ModelBuilder({ grade: 0.55 });
+    const rnd = prng(72 + v);
+    for (let i = 0; i < 9; i++) {
+      const angle = i * 2.4;
+      const x = Math.cos(angle);
+      const z = Math.sin(angle);
+      const h = 0.12 + rnd() * 0.15;
+      const r = 0.03 + rnd() * 0.1;
+      const t = new THREE.BufferGeometry();
+      t.setAttribute("position", new THREE.Float32BufferAttribute([
+        -z * 0.038, 0, x * 0.038,
+        z * 0.038, 0, -x * 0.038,
+        x * 0.11, h, z * 0.11
+      ], 3));
+      b.add(t, [r * x, 0, r * z], blades[i % 3]!);
+      if (v && i % 3 === 1) {
+        const ember = biome === "volcanic";
+        const tip = ember ? 0xff5e0e : biome === "arctic" ? 0xf2feff : biome === "desert" ? 0xffb449 : 0xffed95;
+        b.add(new THREE.OctahedronGeometry(0.035), [(r + 0.09) * x, h - 0.01, (r + 0.09) * z], tip, {
+          scale: [1, 0.75, 1], glow: ember ? 0.8 : 0.22
+        });
+      }
+    }
+    return b.build();
+  });
+}
+
 // ------------------------------------------------------ scrap, crystals --
 
 /**
@@ -314,12 +358,12 @@ export function treeGeos(biome: Biome): THREE.BufferGeometry[] {
  */
 export function scrapGeos(): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = [];
-  const plates = [0x737a83, 0x5d636b, 0x8a4a2a, 0x9a7a44, 0x868c94];
+  const plates = [0x899aab, 0x5d636b, 0xb25323, 0xdd9a33, 0x868c94];
   const junk = [0x6e5238, 0x8a6a3a, 0x5a5f66, 0x7a4a2a, 0x9a7a44, 0x46494e];
   for (let v = 0; v < 3; v++) {
-    const b = new ModelBuilder();
+    const b = new ModelBuilder({ grade: 0.25 });
     const rnd = prng(v * 7919 + 13);
-    b.sphere(0.36, [0, -0.05, 0], 0x3d3630, { w: 9, h: 4, phi: Math.PI / 2, scale: [1, 0.36, 1] });
+    b.add(new THREE.IcosahedronGeometry(0.34), [0, -0.02, 0], 0x3d3630, { scale: [1, 0.38, 1.15] });
     // hull plates leaning in from round the edge
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + rnd() * 1.2;
@@ -342,7 +386,22 @@ export function scrapGeos(): THREE.BufferGeometry[] {
         rot: [rnd() * 1.2, rnd() * 3, rnd() * 1.2]
       });
     }
-    b.box(0.06, 0.06, 0.06, [0.04, 0.21, -0.02], 0xffc94a, { glow: 0.7, rot: [0.6, 0.4, 0] });
+    b.box(0.11, 0.10, 0.11, [0.05, 0.255, -0.04], 0xffba22, { glow: 1.45, rot: [0.6, 0.4, 0] });
+    // A broken turbine, a pair of overturned drums, or a nose section in the rubble.
+    if (v === 0) {
+      b.cyl(0.155, 0.14, 0.09, 9, [-0.16, 0.175, 0.04], 0x576778, { rot: [0, 0, 0.38] });
+      b.cyl(0.11, 0.1, 0.055, 9, [-0.18, 0.213, 0.04], 0x292933, { rot: [0, 0, 0.38] });
+      for (let j = 0; j < 4; j++)
+        b.box(0.21, 0.015, 0.026, [-0.19, 0.245, 0.04], 0xd18b29, { rot: [0, j * Math.PI / 4, 0.38] });
+    } else if (v === 1) {
+      for (const x of [-0.22, -0.07]) {
+        b.cyl(0.074, 0.074, 0.28, 7, [x, 0.175, 0], 0xbe5d28, { rot: [1.2, 0, 0] });
+        b.cyl(0.076, 0.076, 0.085, 7, [x, 0.175, 0], 0xfaba42, { rot: [1.2, 0, 0] });
+      }
+    } else {
+      b.block(0.47, 0.18, 0.24, [0, 0.175, 0.13], 0x5b6268, { taper: 0.36, rot: [0.23, 0, 0.11] });
+      b.box(0.22, 0.056, 0.07, [0, 0.245, 0.155], 0xee9028, { rot: [0.23, 0, 0.11] });
+    }
     out.push(b.build());
   }
   return out;
@@ -359,16 +418,20 @@ export function crystalGeos(): THREE.BufferGeometry[] {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + rnd();
       const d = i === 0 ? 0 : 0.1 + rnd() * 0.14;
-      const h = (i === 0 ? 0.5 : 0.22 + rnd() * 0.22) * 1.1;
-      const r = i === 0 ? 0.07 : 0.04 + rnd() * 0.03;
+      const h = (i === 0 ? 0.56 : 0.22 + rnd() * 0.22) * 1.1;
+      const r = i === 0 ? 0.097 : 0.054 + rnd() * 0.03;
       const lean = i === 0 ? 0 : 0.35 + rnd() * 0.3;
-      const col = [0x3dffa0, 0x2fd88a, 0x6dffc0][i % 3]!;
+      const col = [0x31e893, 0x09bf91, 0x28ddb4][i % 3]!;
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
-      b.cyl(0, r, h, 5, [x + Math.cos(a) * Math.sin(lean) * h * 0.5, h * 0.5 * Math.cos(lean), z + Math.sin(a) * Math.sin(lean) * h * 0.5], col, {
-        glow: 0.55,
-        rot: [Math.sin(a) * lean, 0, -Math.cos(a) * lean]
-      });
+      // A translucent-looking emerald shaft with a much brighter, light-catching point.
+      const rot: Vec3 = [Math.sin(a) * lean, 0, -Math.cos(a) * lean];
+      const along = (f: number): Vec3 => [
+        x - Math.sin(rot[2]) * h * f, Math.cos(rot[0]) * Math.cos(rot[2]) * h * f,
+        z + Math.sin(rot[0]) * Math.cos(rot[2]) * h * f
+      ];
+      b.cyl(r, r * 0.65, h * 0.69, 5, along(0.345), col, { glow: 0.42, rot });
+      b.cyl(0, r, h * 0.31, 5, along(0.845), 0x77ffd2, { glow: 0.88, rot });
     }
     out.push(b.build());
   }

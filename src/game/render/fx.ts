@@ -78,8 +78,13 @@ const FIRE: EmitCfg = {
   alpha: [0.85, 0], tints: [0xffc257, 0xff9a2e, 0xffd98a], end: 0xc23a10, drag: 0.5, spin: 2.5
 };
 const SPARKS: EmitCfg = {
-  tex: TEX.spark, additive: true, life: [150, 450], speed: [1, 4], up: [0.5, 2.6], size: [0.18, 0.26], grow: [0.2, 0.3],
-  alpha: [1, 0], tints: [0xffffff, 0xfff0c0], end: 0xff8a2a, gravity: -6
+  tex: TEX.spark, additive: true, life: [190, 480], speed: [1, 4], up: [0.5, 2.6], size: [0.14, 0.22], grow: [0.2, 0.3],
+  alpha: [1, 0], tints: [0xffffff, 0xfff0c0], end: 0xff8a2a, gravity: -6, streak: 0.13
+};
+/** Long, fast spines through the smoke of a ruptured hull. */
+const STARBURST: EmitCfg = {
+  tex: TEX.glow, additive: true, life: [340, 760], speed: [3.4, 8.5], up: [0.5, 5.1], size: [0.08, 0.16], grow: [0.42, 0.6],
+  alpha: [1, 0.06], tints: [0xffa337, 0xffda75, 0xfff8c5], end: 0xfd4614, gravity: -8, drag: 0.07, streak: 0.18
 };
 /** Glowing bits tossed out of a big blast that drift down. */
 const EMBERS: EmitCfg = {
@@ -130,7 +135,7 @@ const HEARTS: EmitCfg = {
 /** A welding arc's spatter: white-hot, cooling to amber, falling. */
 const WELD: EmitCfg = {
   tex: TEX.spark, additive: true, life: [180, 420], speed: [0.6, 2.2], up: [0.2, 1.6], size: [0.1, 0.16], grow: [0.2, 0.3],
-  alpha: [1, 0], tints: [0xffffff, 0xfff4d0], end: 0xffa040, gravity: -7
+  alpha: [1, 0], tints: [0xffffff, 0xfff4d0], end: 0xffa040, gravity: -7, streak: 0.1
 };
 
 const tracerGeo = new THREE.BoxGeometry(0.035, 0.035, 1);
@@ -285,8 +290,8 @@ export class Fx {
       case "laser":
         this.beam(from, to, LASER_TINT[faction], 5, 200);
         this.flash(from, 0.42, LASER_TINT[faction]);
-        this.flash(to, 0.6, LASER_TINT[faction]);
-        this.emit(SPARKS, to, 3);
+        this.flash(to, 0.95, LASER_TINT[faction]);
+        this.sparks(to, 6, [LASER_TINT[faction], 0xffffff]);
         this.sound("laser", from.x, from.y, 0.7);
         break;
       case "shell":
@@ -403,6 +408,17 @@ export class Fx {
       true
     );
     pt.spawn({ x: p.x, y: p.h, z: p.y, life: 110, tex: TEX.glow, size0: scale * 0.8, size1: scale * 1.2, alpha0: 0.7, alpha1: 0, r: tmpC.r, g: tmpC.g, b: tmpC.b }, true);
+    if (scale >= 0.4) this.spill(p, scale * 2.2, 0xff982d, 0.54, 155);
+  }
+
+  /** Brief reflected light under a flash, even on the water. */
+  private spill(p: P3, size: number, tint: number, alpha: number, life: number): void {
+    if (fogged(p.x, p.y)) return;
+    tmpC.setHex(tint);
+    this.v.particles.spawn({
+      x: p.x, y: this.v.terrain.surfaceAt(p.x, p.y) + 0.04, z: p.y, flat: true, life, tex: TEX.glow,
+      size0: size, size1: size * 1.5, alpha0: alpha, fadeFast: true, r: tmpC.r, g: tmpC.g, b: tmpC.b
+    }, true);
   }
 
   private tracer(from: P3, to: P3, scale: number, onHit?: () => void): void {
@@ -451,6 +467,13 @@ export class Fx {
     const b = new THREE.Vector3(to.x, to.h, to.y);
     const len = a.distanceTo(b);
     if (len < 0.01) return;
+    // A fringe of coloured light follows the beam across the surface.
+    const steps = Math.min(18, Math.ceil(len / 0.45));
+    for (let i = 0; i <= steps; i++) {
+      const k = i / steps;
+      const p = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, h: from.h + (to.h - from.h) * k };
+      this.spill(p, width * 0.39, tint, 0.26, dur + 120);
+    }
     const dir = b.clone().sub(a).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
     const parts: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial; o: number }[] = [];
@@ -546,7 +569,17 @@ export class Fx {
       },
       p.x, p.y, p.h + 0.1, n(1, 2)
     );
-    if (size >= 0.9) this.emit(EMBERS, p, n(-1, 3));
+    if (size >= 0.75) {
+      this.emit(EMBERS, p, n(1, 4));
+      this.emit(STARBURST, p, n(5, 7));
+      this.spill(p, 3.5 * size, 0xff7025, air ? 0.48 : 0.8, 640);
+      // The pressure front reaches the surface before the smoke settles.
+      if (!air) this.ring(p.x, p.y, 0xffad54, 0.1, size * 1.28, 370, 0.52);
+      pt.spawn({
+        x: p.x, y: p.h + 0.16, z: p.y, life: 240, tex: TEX.glint, size0: size * 1.35, size1: size * 2.2,
+        alpha0: 0.95, r: 1, g: 0.63, b: 0.32, rot: Math.random() * Math.PI / 2, fadeFast: true
+      }, true);
+    }
     if (!air && size >= 0.5) {
       this.shock(p.x, p.y, size, 0xffd9a0, 0.32);
       if (size >= 0.6) this.kick(p.x, p.y, n(1, 3));
@@ -792,11 +825,26 @@ export class Fx {
 
   /** A command marker where the player tapped (move / attack). */
   marker(x: number, y: number, tint: number): void {
+    // A contracting sight locks onto the order as the return pulse travels out.
+    const scale = Math.max(1, this.v.rig.worldPerPx(x, y) * 35);
+    const h = this.v.terrain.surfaceAt(x, y) + 0.06;
+    this.ring(x, y, tint, 0.05, scale, 580, 0.74);
+    this.flash({ x, y, h }, scale * 0.75, tint, 0.66);
     tmpC.setHex(tint);
     this.v.particles.spawn({
-      x, y: this.v.terrain.surfaceAt(x, y) + 0.06, z: y, life: 450, tex: TEX.select, flat: true,
-      size0: 1.0, size1: 0.25, alpha0: 0.95, alpha1: 0.1, r: tmpC.r, g: tmpC.g, b: tmpC.b
+      x, y: h, z: y, life: 450, tex: TEX.select, flat: true, easeOut: true,
+      size0: 1.25 * scale, size1: 0.25 * scale, alpha0: 0.95, alpha1: 0.1, r: tmpC.r, g: tmpC.g, b: tmpC.b
     });
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI * (i + 0.5) / 2;
+      const dx = Math.cos(a) * scale;
+      const dy = Math.sin(a) * scale;
+      this.v.particles.spawn({
+        x: x + dx * 0.61, y: h, z: y + dy * 0.61, vx: -dx, vz: -dy, life: 400, tex: TEX.glow,
+        size0: 0.19 * scale, size1: 0.12 * scale, alpha0: 1, alpha1: 0.25, streak: 0.29,
+        r: tmpC.r, g: tmpC.g, b: tmpC.b
+      }, true);
+    }
   }
 
   // ------------------------------------------------------------ per frame ---
@@ -834,6 +882,10 @@ export class Fx {
         h = f.a.h + (f.b.h - f.a.h) * k;
       }
       pos.set(x, h, y);
+      if (k < 1) {
+        pt.add.stamp(x, y, h, f.trail ? 0.44 : 0.29, 0xffb23a, 0.72);
+        if (!fogged(x, y)) pt.add.stamp(x, y, this.v.terrain.surfaceAt(x, y) + 0.05, 1.08, 0xff9335, 0.34, true);
+      }
       const moved = pos.distanceTo(f.obj.position);
       if (moved > 1e-4) f.obj.lookAt(pos.x + (pos.x - f.obj.position.x), pos.y + (pos.y - f.obj.position.y), pos.z + (pos.z - f.obj.position.z));
       if (f.trail && dtMs > 0) {

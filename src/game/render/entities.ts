@@ -12,6 +12,7 @@ import type { Fx } from "./fx";
 import { CARRY_CLEAR, GantryView, GoliathView, type GoliathHost } from "./goliath";
 import type { GroundGfx } from "../three/ground-gfx";
 import { FlashClock, JUICE } from "../juice";
+import { beacon, contact, Wake } from "./wake";
 
 interface UnitView {
   kind: "unit";
@@ -51,6 +52,7 @@ interface UnitView {
   sy: number;
   /** The Flak Crawler's walk: where its legs are in the stride, and how far they swing (0 standing, 1 walking). */
   gait?: { phase: number; amp: number };
+  wake?: Wake;
 }
 
 /** The Flak Crawler's stride (models.ts CRAWLER_LEGS): ground covered per full step cycle (tiles), swing about the hip (rad), foot lift (model units). */
@@ -577,12 +579,18 @@ export class EntityRenderer {
     // the woods thin over squads on show (ours, and enemies we can see), so they aren't lost under the trees
     const pts = this.inWoods;
     let n = 0;
-    for (const v of this.views.values())
-      if (v.kind === "unit" && v.squad && v.visible) {
+    for (const v of this.views.values()) {
+      if (!v.visible) continue;
+      if (v.kind === "building") {
+        // Include remembered buildings, even if secretly destroyed.
+        if (this.v.particles && this.v.rig.onScreen(v.cx, v.cy, v.size * this.v.rig.zoom))
+          contact(this.v, v.cx, v.cy, v.base, v.size, 0, true);
+      } else if (v.squad) {
         pts[n * 2] = v.gx;
         pts[n * 2 + 1] = v.gy;
         n++;
       }
+    }
     const rig = this.v.rig;
     this.v.terrain.thinCanopy(pts, n, 1 / Math.tan(rig.pitchFor(rig.zoom)), dtMs);
     // squads off the field: the wiped-out toppling, the boarding hopping up into the bay
@@ -779,13 +787,18 @@ export class EntityRenderer {
       v.gy = g.gy;
       v.bh = g.bh;
       v.face = g.face;
+      if (visible && this.v.particles) contact(this.v, gx, gy, this.v.terrain.surfaceAt(gx, gy), 2, v.bh);
       this.promote(u, v);
       return;
     }
     const moved = Math.hypot(gx - v.gx, gy - v.gy);
     v.gx = gx;
     v.gy = gy;
-    if (!visible) return;
+    if (!visible) {
+      // Never join a new trail to the last position seen before losing sight.
+      v.wake = undefined;
+      return;
+    }
     const t = this.v.terrain;
     const flashing = this.flashes.active(u.id, performance.now());
     this.setVariant(v, flashing ? "flash" : u.rank >= 3 ? "elite" : "normal");
@@ -843,6 +856,10 @@ export class EntityRenderer {
       if (v.m.parts[CRAWLER_LEGS[0]!.name]) this.walk(v, moved, angleDelta(prevFace, v.face), dtMs);
     }
     root.position.set(gx, v.bh, gy);
+    if (this.v.particles && this.v.rig.onScreen(gx, gy, this.v.rig.zoom * 2, v.bh)) {
+      contact(this.v, gx, gy, v.hover ? t.surfaceAt(gx, gy) : v.bh, stats.radius * 2.35, v.air ? v.bh : 0);
+      (v.wake ??= new Wake()).update(this.v, v.m, u, v.face, moved, dtMs);
+    } else v.wake = undefined;
 
     if (v.m.turret) {
       const rel = v.aim - v.face;
@@ -1092,6 +1109,8 @@ export class EntityRenderer {
     if (!visible) return;
     // a remembered enemy building out of sight keeps the health it had when last seen (a Gantry is never out of sight)
     v.seen = friendly || always || this.footprintSeen(v);
+    if (v.seen && v.m.root.scale.y >= 0.99 && this.v.particles && this.v.rig.onScreen(v.cx, v.cy, v.size * this.v.rig.zoom))
+      beacon(this.v, this.fx, b.kind, v.cx, v.cy, v.base, this.time, dtMs, friendly && b.queue.length > 0);
     v.gantry?.update(b, dtMs, alpha, visible);
     if (v.seen) v.hp = b.hp / BUILDINGS[b.kind].hp;
     const ratio = v.hp;

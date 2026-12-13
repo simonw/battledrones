@@ -32,25 +32,25 @@ interface Look {
 
 const LOOKS: Record<Biome, Look> = {
   temperate: {
-    bg: 0x0b100c, sky: 0xc6d8ff, ground: 0x8a8a6a, hemi: 1.45, sun: 0xfff0d8, sunI: 3.7, exposure: 1.0,
-    fog: { shroud: 0x0b1219, wisp: 0x1c2a35, memory: [0.86, 0.96, 1.12], cloud: [1, 0.92, 0.8] }
+    bg: 0x0b100c, sky: 0xa1d7ff, ground: 0x767e8f, hemi: 1.4, sun: 0xffe5bc, sunI: 4.25, exposure: 1.07,
+    fog: { shroud: 0x091120, wisp: 0x345d77, memory: [0.86, 0.96, 1.12], cloud: [1, 0.68, 0.36] }
   },
   desert: {
-    bg: 0x15110b, sky: 0xdde8ff, ground: 0xb09060, hemi: 1.4, sun: 0xffe6bf, sunI: 3.8, exposure: 0.98,
-    fog: { shroud: 0x16130f, wisp: 0x342e27, memory: [1.06, 0.97, 0.84], cloud: [1, 0.9, 0.78] }
+    bg: 0x15110b, sky: 0xadcfff, ground: 0xb07e69, hemi: 1.52, sun: 0xffdfb4, sunI: 4.1, exposure: 1,
+    fog: { shroud: 0x151222, wisp: 0x85574b, memory: [1.06, 0.97, 0.84], cloud: [1, 0.9, 0.78] }
   },
   arctic: {
     bg: 0x10161e, sky: 0xd8e8ff, ground: 0xa8b4c4, hemi: 1.35, sun: 0xeef4ff, sunI: 3.25, exposure: 0.95,
-    fog: { shroud: 0x0c1420, wisp: 0x21334a, memory: [0.88, 0.97, 1.14], cloud: [1, 0.9, 0.72] }
+    fog: { shroud: 0x081320, wisp: 0x3a688d, memory: [0.88, 0.97, 1.14], cloud: [1, 0.9, 0.72] }
   },
   volcanic: {
-    bg: 0x120b0a, sky: 0xb0a0a8, ground: 0x6a3a24, hemi: 1.5, sun: 0xffd2b0, sunI: 3.7, exposure: 1.05,
-    fog: { shroud: 0x141012, wisp: 0x302727, memory: [1.1, 0.94, 0.86], cloud: [1, 1, 1] }
+    bg: 0x120b0a, sky: 0xaca1f7, ground: 0xbd4223, hemi: 1.5, sun: 0xffbf8b, sunI: 3.9, exposure: 1.12,
+    fog: { shroud: 0x120f1a, wisp: 0x724346, memory: [1.1, 0.94, 0.86], cloud: [1, 1, 1] }
   },
   // high noon over the reef: a white-gold sun, cool sea-glass bounce light, a night-ocean shroud
   tropical: {
     bg: 0x05202b, sky: 0xc4ecff, ground: 0x9cc4b0, hemi: 1.5, sun: 0xfff6e2, sunI: 3.9, exposure: 0.95,
-    fog: { shroud: 0x061a20, wisp: 0x15363c, memory: [0.84, 1.0, 1.1], cloud: [1, 0.93, 0.8] }
+    fog: { shroud: 0x041428, wisp: 0x22757b, memory: [0.84, 1.0, 1.1], cloud: [1, 0.68, 0.52] }
   }
 };
 

@@ -32,6 +32,10 @@ type Shader = THREE.WebGLProgramParametersWithUniforms;
 /** Declarations after the fog-of-war ones (they need its uniforms). */
 const EDGE_DECL = /* glsl */ `
 uniform sampler2D uTNoise;
+uniform sampler2D uLighting;
+vec4 bdLight( vec2 wp, float od ) {
+  return texture2D( uLighting, wp / ( uFowSize - 2.0 ) ) * ( 1.0 - smoothstep( 0.0, 0.42, od ) );
+}
 uniform vec3 uFarColor;
 uniform float uSkirt;
 uniform float uNear;
@@ -101,6 +105,7 @@ export interface RockUniforms {
 }
 
 export interface EdgeUniforms {
+  uLighting: { value: THREE.DataTexture };
   uTNoise: { value: THREE.Texture | null };
   /** The sky (clear) colour, sRGB-encoded like the final fragment. */
   uFarColor: { value: THREE.Color };
@@ -210,6 +215,17 @@ export function patchGround(s: Shader, u: GroundUniforms, rock: RockUniforms | n
         float g0 = texture2D( uTNoise, gp ).r;
         float g1 = texture2D( uTNoise, gp + vec2( 0.0045, 0.0035 ) ).r;
         diffuseColor.rgb *= 1.0 + ( g0 - 0.5 ) * uDetail.x + ( g1 - g0 ) * uDetail.y;
+        // Shift leafy greens toward cool pine in the shade, golden on sunlit patches.
+        float leaf = smoothstep( 0.0, 0.10, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) * ( 1.0 - smoothstep( 0.22, 0.47, diffuseColor.g ) );
+        float grove = smoothstep( 0.26, 0.76, texture2D( uTNoise, wp * 0.041 ).g );
+        diffuseColor.rgb *= mix( vec3( 1.0 ), mix( vec3( 0.52, 0.83, 1.32 ), vec3( 0.89, 1.05, 0.85 ), grove ), leaf );
+        diffuseColor.b += leaf * ( 1.0 - grove ) * 0.009;
+        // Cool occlusion at the foot of trees and cliffs. Firelight spills up the banks.
+        vec4 lightField = bdLight( wp, od );
+        diffuseColor.rgb *= 1.0 - lightField.r * vec3( 0.76, 0.62, 0.38 ) * ( 1.0 - smoothstep( 0.15, 0.85, vFowW.y ) );
+        float pulse = 0.84 + 0.16 * sin( uTime * 2.2 + wp.x + wp.y );
+        totalEmissiveRadiance += ( vec3( 0.46, 0.06, 0.002 ) * lightField.g
+          + vec3( 0.004, 0.32, 0.16 ) * lightField.b + vec3( 0.40, 0.13, 0.01 ) * lightField.a ) * pulse;
         diffuseColor.rgb = bdDim( diffuseColor.rgb, od );
       }`
     )
@@ -271,8 +287,9 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
       "#include <color_fragment>",
       /* glsl */ `#include <color_fragment>
       float od = bdOutside( vXZ );
-      float dk = smoothstep( 0.0, 0.32, vDepth );
+      float dk = smoothstep( 0.0, 0.42, vDepth );
       vec3 lavaGlow = vec3( 0.0 );
+      vec2 windTilt = vec2( 0.0 );
       vec3 wc;
       float alpha;
       if ( uMode < 0.5 ) {
@@ -280,21 +297,33 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
         float n1 = texture2D( uTNoise, vXZ * 0.06 + vec2( uWT * 0.009, uWT * 0.005 ) ).r;
         float n2 = texture2D( uTNoise, vXZ * 0.11 - vec2( uWT * 0.007, -uWT * 0.011 ) ).g;
         float n = ( n1 + n2 ) * 0.5;
-        wc = mix( uShallow, uDeep, dk ) * ( 0.84 + 0.32 * n );
-        // past the coastal shelf the open sea falls away into the abyss colour (rivers never get this deep)
-        wc = mix( wc, uAbyss * ( 0.9 + 0.2 * n ), smoothstep( 0.5, 1.12, vDepth ) );
-        alpha = mix( 0.2, 0.9, dk );
-        // the reef crest: surf breaking where the shelf drops into the open sea (only open sea gets this deep)
-        float crest = ( 1.0 - smoothstep( 0.0, 0.07, abs( vDepth - 0.58 ) ) ) * ( 0.55 + 0.45 * sin( uWT * 0.9 + n * 8.0 ) )
-          * smoothstep( 0.3, 0.62, n2 );
-        wc = mix( wc, vec3( 0.95, 0.99, 0.98 ), crest * 0.7 );
-        alpha = max( alpha, crest * 0.75 );
-        float lap = 0.045 + 0.02 * sin( uWT * 1.4 + n * 10.0 );
-        float foam = ( 1.0 - smoothstep( 0.0, lap, vDepth ) ) * ( 0.55 + 0.45 * n );
-        float line = ( 1.0 - smoothstep( 0.0, 0.03, abs( vDepth - lap - 0.045 ) ) ) * smoothstep( 0.45, 0.65, n2 );
-        foam = max( foam, line * 0.4 );
-        wc = mix( wc, vec3( 0.9, 0.95, 0.96 ), foam );
-        alpha = max( alpha, foam * 0.8 );
+        vec2 swell = vec2( n1, n2 ) - 0.5;
+        vec4 ripple = texture2D( uTNoise, vXZ * vec2( 0.145, 0.25 ) + swell * 0.21 - uWT * 0.012 );
+        vec4 wind = texture2D( uTNoise, vXZ * vec2( -0.53, 1.45 ) + ripple.gr * 0.13 + uWT * 0.027 );
+        wc = mix( uShallow, uDeep, dk ) * ( 0.44 + 1.12 * n );
+        wc = mix( wc, uAbyss * ( 0.5 + n ), smoothstep( 0.5, 1.12, vDepth ) );
+        alpha = mix( 0.28, 0.94, dk );
+
+        // Refracted light on the river bed, broken into cells. Strongest at the shelf.
+        float caustic = 1.0 - smoothstep( 0.0, 0.18, ripple.b + wind.b * 0.31 );
+        wc += vec3( 0.04, 0.3, 0.28 ) * caustic * ( 1.0 - smoothstep( 0.12, 0.55, vDepth ) );
+
+        // Wind runnels and little sunlit wave tops. Reuse both noise samples for normals.
+        windTilt = ( ripple.rg + wind.gr - 1.0 ) * vec2( 0.23, 0.32 );
+        float ridge = ripple.r + 0.7 * wind.g - 0.85;
+        wc *= 1.0 + ridge * 0.52;
+        wc += vec3( 0.09, 0.22, 0.24 ) * smoothstep( 0.20, 0.45, ridge );
+        wc += vec3( 1.0, 0.96, 0.86 ) * smoothstep( 0.45, 0.62, ridge );
+
+        // A world-space swell rolls in over the reef, leaving a lace of white water.
+        float crest = vDepth - 0.6 + 0.18 * ridge + 0.046 * sin( uWT * 1.4 + n * 8.0 );
+        float reef = ( 1.0 - smoothstep( 0.0, 0.115, abs( crest ) ) ) * smoothstep( 0.3, 0.65, n2 );
+        float lap = vDepth - 0.056 + 0.028 * sin( uWT * 1.7 + n * 9.0 ) + 0.08 * ridge;
+        float foam = 1.0 - smoothstep( -0.035, 0.026, lap );
+        foam = max( foam, ( 1.0 - smoothstep( 0.0, 0.045, abs( lap - 0.074 ) ) ) * smoothstep( 0.4, 0.65, n2 ) );
+        foam = max( foam, reef ) * ( 0.23 + wind.g * 0.62 + caustic * 0.15 );
+        wc = mix( wc, vec3( 0.85, 0.98, 1.0 ), foam );
+        alpha = max( alpha, foam );
       } else if ( uMode > 1.5 ) {
         // icy sea: a solid shelf over the shallows breaking up into drifting floes over the deep
         vec2 wq = texture2D( uTNoise, vXZ * 0.031 + 0.5 ).rg - 0.5;
@@ -302,7 +331,7 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
         float n = texture2D( uTNoise, vXZ * 0.21 ).r;
         float deep = smoothstep( 0.1, 0.34, vDepth );
         // further out the leads between floes widen and more of the floes are gone
-        float gap = mix( 0.012, 0.1, deep ) + ( n - 0.5 ) * 0.05;
+        float gap = mix( 0.012, 0.1, deep ) + ( n - 0.5 ) * 0.13;
         // (over the shallows the shelf is whole: only out over the deep do floes go missing)
         float has = 1.0 - smoothstep( 0.695, 0.705, ( c.a + 0.24 ) * deep );
         float plate = smoothstep( gap, gap + 0.025, c.b ) * has;
@@ -316,7 +345,10 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
         float crack = 1.0 - smoothstep( 0.0, 0.025, texture2D( uTNoise, vXZ * 0.23 + wq * 0.3 ).b );
         vec3 water = mix( uShallow * 0.5, uDeep, dk ) * ( 0.8 + 0.4 * n ) * ( 1.0 - shade * 0.4 );
         vec3 ice = mix( vec3( 0.55, 0.73, 0.87 ), vec3( 0.92, 0.96, 1.0 ), smoothstep( 0.2, 0.75, inner * 0.85 + ( n - 0.5 ) * 0.7 ) );
-        ice *= 1.0 - crack * 0.2 * inner;
+        ice *= 0.78 + 0.38 * n - crack * 0.28 * inner;
+        ice *= mix( vec3( 0.48, 0.84, 1.0 ), vec3( 1.0 ), smoothstep( 0.0, 0.19, c.b ) );
+        // Blue light scattered beneath the broken edges.
+        water += vec3( 0.01, 0.16, 0.24 ) * sunk;
         // (and its sunward, north-west rim catches the light)
         ice = mix( ice, vec3( 1.0 ), ( 1.0 - plate2 ) * 0.5 );
         // (submerged ice shows pale cyan just under the surface at each floe's edge)
@@ -343,6 +375,10 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
         float edge = 1.0 - smoothstep( 0.1, 0.26, c.b + rag * 0.07 );
         float split = 1.0 - smoothstep( 0.0, 0.05, texture2D( uTNoise, vXZ * 0.26 - flow * 0.5 + ( h2 - 0.5 ) * 0.1 ).b );
         vec3 seep = uDeep * ( 0.02 + 0.85 * edge * edge + 0.6 * split );
+        // Deep crimson pools, fine yellow-white filaments, cooling basalt plates.
+        open *= vec3( 0.74, 0.38, 0.12 ) + heat * vec3( 0.58, 1.24, 0.5 );
+        open += vec3( 1.3, 0.82, 0.13 ) * ( vein * vein + smoothstep( 0.66, 0.94, heat ) );
+        open *= 0.84 + 0.64 * rag + 0.23 * h2.x;
         lavaGlow = mix( open, seep, crust );
         lavaGlow *= smoothstep( 0.0, 0.08, vDepth ) * 0.7 + 0.3;
         wc = mix( vec3( 0.008, 0.005, 0.004 ), vec3( 0.022, 0.015, 0.012 ) * ( 0.7 + 0.6 * h2.x ), crust );
@@ -350,6 +386,9 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
       }
       // (past the edge the water and ice thin away within a few tiles, so lakes don't double)
       if ( uMode < 0.5 || uMode > 1.5 ) alpha *= 1.0 - smoothstep( 0.5, 2.5, od );
+      float shadow = bdLight( vXZ, od ).r;
+      wc *= 1.0 - shadow * 0.75;
+      lavaGlow *= 1.0 - shadow * 0.45;
       diffuseColor = vec4( wc, alpha );`
     )
     .replace(
@@ -357,10 +396,7 @@ export function patchLiquid(s: Shader, u: LiquidUniforms): void {
       /* glsl */ `#include <normal_fragment_maps>
       if ( uMode < 0.5 ) {
         // wind ripples tilt the surface so the sun glints off it in small drifting patches
-        vec2 t1 = texture2D( uTNoise, vXZ * 0.47 + vec2( uWT * 0.03, uWT * 0.02 ) ).rg;
-        vec2 t2 = texture2D( uTNoise, vXZ * 0.33 - vec2( uWT * 0.024, -uWT * 0.033 ) ).gr;
-        vec2 tilt = ( t1 + t2 - 1.0 ) * 0.12;
-        normal = normalize( normal + ( viewMatrix * vec4( tilt.x, 0.0, tilt.y, 0.0 ) ).xyz );
+        normal = normalize( normal + ( viewMatrix * vec4( windTilt.x, 0.0, windTilt.y, 0.0 ) ).xyz );
       }`
     )
     .replace(

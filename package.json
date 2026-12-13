@@ -11,6 +11,7 @@
     "test": "vitest run && node --test tools/pages-archive.test.mjs",
     "test:watch": "vitest",
     "smoke": "node tools/smoke.mjs",
+    "smoke:afterglow": "node tools/afterglow-smoke.mjs",
     "maps": "vite-node tools/export-maps.ts",
     "mapgen": "vite-node tools/mapgen-preview.ts",
     "balance": "vite-node tools/balance.ts",
@@ -21,6 +22,8 @@
     "art:textures": "python3 art/textures.py"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "qrcode-generator": "^2.0.4",
     "three": "^0.185.1"
   },
