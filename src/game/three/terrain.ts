@@ -6,9 +6,9 @@ import { Canopy } from "./canopy";
 import { canopyMat, fogged, fowUniforms, modelMat } from "./materials";
 import { patchCrag, patchGround, patchLiquid, type GroundUniforms, type LiquidUniforms, type RockUniforms } from "./terrain-glsl";
 import { bridgeGeometry, type DeckSpan } from "./terrain-bridges";
-import { cragGeometry, crystalGeos, hash, scrapGeos, treeGeos, type CragSpot } from "./terrain-props";
-import { PaintedColors, terrainNoise, textureMean } from "./terrain-tex";
-import { cloudTexture } from "./textures";
+import { cragGeometry, crystalGeos, hash, scrapGeos, treeGeos, tuftGeos, type CragSpot } from "./terrain-props";
+import { weather } from "./terrain-weather";
+import { GroundLight, PaintedColors, terrainNoise, textureMean } from "./terrain-tex";
 
 /**
  * The 3D battlefield. The map grid becomes a heightfield — rock outcrops
@@ -119,7 +119,7 @@ const ROCK_TINT_LUM = 0.5;
 
 const LOOK: Record<Biome, BiomeLook> = {
   temperate: {
-    shallow: 0x4fa8b8, deep: 0x123f5c, liquid: 0, rock: 0x7c7b77, bridge: 0x8a7a64, steel: false, detail: [0.22, 2.6, 0.55],
+    shallow: 0x44c8b9, deep: 0x105066, liquid: 0, rock: 0x7c7b77, bridge: 0x8a7a64, steel: false, detail: [0.22, 2.6, 0.55],
     stone: { wall: 5, crag: 4, contrast: 1.5, lift: 1.15, foot: 0.35, rough: 0.75 }
   },
   desert: {
@@ -221,6 +221,7 @@ export class Terrain3D {
   private canopy: Canopy | null = null;
   /** The bridges' main decks (they reach a little past their tiles onto the banks). */
   private spans: DeckSpan[] = [];
+  private lighting: GroundLight;
   private waterTime = { value: 0 };
   /** Shared by the ground and liquid shaders: noise, and the sky colour the skirt fades into. */
   private edge = {
@@ -251,14 +252,26 @@ export class Terrain3D {
     this.latW = this.W * RES + 1;
     this.lat = new Float32Array(this.latW * (this.H * RES + 1));
     this.buildLattice();
+    this.lighting = new GroundLight(this.W, this.H);
+    for (let i = 0; i < world.terrain.length; i++) {
+      const tx = i % this.W + 0.5;
+      const ty = Math.floor(i / this.W) + 0.5;
+      const t = world.terrain[i];
+      if (t === Terrain.Rock) this.lighting.spot(tx + 0.34, ty + 0.31, 1.24, 0);
+      if (t === Terrain.Bridge) this.lighting.spot(tx + 0.18, ty + 0.15, 1.27, 0);
+      if (t === Terrain.Water && this.look.liquid === 1) this.lighting.spot(tx, ty, 1.87, 1);
+    }
     const painted = art ? new PaintedColors(this.W, this.H, art.chunks, art.pxPerTile, art.chunk) : null;
     this.stone = art?.rock ? this.stoneUniforms(art.rock, painted) : null;
     this.buildGround(art, painted);
     this.buildWater();
     this.buildBridges();
     this.buildTrees();
+    this.buildTufts();
     this.buildRocks(painted);
     this.buildPiles();
+    if (typeof matchMedia !== "undefined" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      this.group.add(weather(world.biome, this.W, this.H));
 
     // fog: one texel per tile (plus a border), linearly filtered into soft edges
     const fw = this.W + 2;
@@ -272,8 +285,7 @@ export class Terrain3D {
     this.fogTex.needsUpdate = true;
     fowUniforms.uFowMap.value = this.fogTex;
     fowUniforms.uFowSize.value.set(fw, fh);
-    const clouds = cloudTexture();
-    fowUniforms.uCloudMap.value = clouds;
+    fowUniforms.uCloudMap.value = terrainNoise();
     fowUniforms.uCloudK.value =
       world.biome === "volcanic" ? 0.4 : world.biome === "arctic" ? 0.22 : world.biome === "tropical" ? 0.32 : 0.3;
   }
@@ -397,6 +409,7 @@ export class Terrain3D {
     const L = this.look;
     const uniforms: GroundUniforms = {
       ...this.edge,
+      uLighting: { value: this.lighting.texture },
       uDetail: { value: new THREE.Vector3(...L.detail) },
       uFarGround: { value: this.look.farSea ? new THREE.Color(this.look.abyss ?? this.look.deep) : this.openGround(painted) }
     };
@@ -746,6 +759,7 @@ export class Terrain3D {
     });
     const uniforms: LiquidUniforms = {
       ...this.edge,
+      uLighting: { value: this.lighting.texture },
       uShallow: { value: new THREE.Color(L.shallow) },
       uDeep: { value: new THREE.Color(L.deep) },
       uAbyss: { value: L.abyss !== undefined ? new THREE.Color(L.abyss) : new THREE.Color(L.deep).multiplyScalar(0.55) },
@@ -797,6 +811,32 @@ export class Terrain3D {
     return out;
   }
 
+  /** Low detail scattered in patches, with taller reeds following the banks. */
+  private buildTufts(): void {
+    const spots: Spot[] = [];
+    const w = this.world;
+    const density = w.biome === "temperate" || w.biome === "tropical" ? 1 : 0.4;
+    for (let i = 0; i < w.terrain.length; i++) {
+      const t = w.terrain[i];
+      if (t !== Terrain.Ground && t !== Terrain.Rough) continue;
+      const tx = i % this.W;
+      const ty = Math.floor(i / this.W);
+      const bank = this.tile(tx - 1, ty) === Terrain.Water || this.tile(tx + 1, ty) === Terrain.Water
+        || this.tile(tx, ty - 1) === Terrain.Water || this.tile(tx, ty + 1) === Terrain.Water;
+      if (!bank && hash(i, 71) > density * 0.52 * valueNoise(tx * 0.36, ty * 0.36)) continue;
+      const n = bank ? 3 : 1;
+      for (let k = 0; k < n; k++) {
+        const x = tx + hash(i, 75 + k);
+        const y = ty + hash(i, 79 + k);
+        if (this.heightAt(x, y) > 0.1 || this.onDeck(x, y)) continue;
+        const s = (0.57 + hash(i, 83 + k) * 0.44) * (bank ? 1.5 : 0.74);
+        spots.push({ x, y, s, r: hash(i, 86 + k) * 6.28, v: hash(i, 90 + k) < 0.21 ? 1 : 0 });
+        this.lighting.spot(x, y, s * 0.39, 0, 0.76);
+      }
+    }
+    if (spots.length) this.scatter(tuftGeos(w.biome), spots, modelMat("normal"), false);
+  }
+
   private buildTrees(): void {
     const spots: Spot[] = [];
     const w = this.world;
@@ -815,6 +855,7 @@ export class Terrain3D {
         });
       }
     }
+    for (const p of spots) this.lighting.spot(p.x + 0.22, p.y + 0.2, 0.76 * p.s, 0);
     // (thinned over squads in the woods: see thinCanopy)
     if (spots.length) this.canopy = new Canopy(this.W, this.H, this.scatter(treeGeos(this.world.biome), spots, canopyMat()));
   }
@@ -890,6 +931,7 @@ export class Terrain3D {
         spots.push({ x, y, s, rot: hash(i, 6) * 6, h: low(x, y, s * 0.45) - 0.04, tint, kind: 3, seed: i });
       }
     }
+    for (const p of spots) this.lighting.spot(p.x + p.s * 0.22, p.y + p.s * 0.2, p.s, 0);
     const stone = this.stone?.crags ?? null;
     const geo = cragGeometry(spots, w.biome, !!stone);
     if (!geo) return;
@@ -944,6 +986,7 @@ export class Terrain3D {
   }
 
   private setPile(p: Pile, ratio: number): void {
+    this.lighting.pile(p.tile, p.crystal, Math.sqrt(Math.max(0, ratio)));
     const s = ratio > 0 ? p.base * (0.45 + 0.55 * Math.sqrt(ratio)) : 0.0001;
     p.matrix.compose(
       _pos.set(p.x, p.h - (ratio > 0 ? 0 : 1), p.y),
@@ -978,8 +1021,8 @@ export class Terrain3D {
     if (bg instanceof THREE.Color) this.edge.uFarColor.value.copy(bg).convertLinearToSRGB();
     this.waterTime.value = this.time / 1000;
     fowUniforms.uTime.value = this.time / 1000;
-    this.cloud.x -= dtMs * 0.0000125;
-    this.cloud.y -= dtMs * 0.000005;
+    this.cloud.x -= dtMs * 0.0000045;
+    this.cloud.y -= dtMs * 0.000002;
     fowUniforms.uCloudOffset.value.copy(this.cloud);
     fowUniforms.uFowOn.value = showFog ? 1 : 0;
     if (showFog) this.updateFog(dtMs);
@@ -1033,7 +1076,12 @@ export class Terrain3D {
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry.dispose();
+      if (o instanceof THREE.Points) {
+        o.geometry.dispose();
+        o.material.dispose();
+      }
     });
+    this.lighting.texture.dispose();
     this.fogTex.dispose();
     fowUniforms.uFowMap.value = null;
   }

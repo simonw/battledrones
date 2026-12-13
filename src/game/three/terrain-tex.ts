@@ -13,6 +13,8 @@ import { prng } from "./terrain-props";
  *   terrain chunks, so crags and boulders take their colour from the art
  *   they stand on, and the open ground past the map's edge the colour of
  *   the map's own.
+ * - **Ground lighting**: four texels per tile along each axis for shadows
+ *   and reflected light. Resource glows fade as the piles are harvested.
  * - **Texture mean**: a loaded texture's average colour, read back once, so
  *   the rock material can be laid on as detail around its own average.
  */
@@ -248,5 +250,60 @@ export class PaintedColors {
         cnt++;
       }
     return out.setRGB(sr / cnt, sg / cnt, sb / cnt);
+  }
+}
+
+/**
+ * Lighting baked onto the ground and river, independent of the quality of the
+ * real-time shadow map. One lookup for contact shadows and reflected colour.
+ * Only a change in the stock of a resource can dirty this after load.
+ */
+export class GroundLight {
+  readonly texture: THREE.DataTexture;
+  private readonly pixels: Uint8Array;
+  private readonly w: number;
+  private readonly h: number;
+  private uploaded = false;
+
+  constructor(width: number, height: number) {
+    this.w = width * 4;
+    this.h = height * 4;
+    this.pixels = new Uint8Array(this.w * this.h * 4);
+    const tex = new THREE.DataTexture(this.pixels, this.w, this.h);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    tex.onUpdate = () => { this.uploaded = true; };
+    this.texture = tex;
+  }
+
+  /** Soft spot in one channel, in tile coordinates. The brightest overlapping source wins. */
+  spot(x: number, y: number, radius: number, channel: 0 | 1, strength = 1): void {
+    const cx = x * 4 - 0.5;
+    const cy = y * 4 - 0.5;
+    const r = radius * 4;
+    for (let j = Math.max(0, Math.ceil(cy - r)); j <= Math.min(this.h - 1, cy + r); j++) {
+      for (let i = Math.max(0, Math.ceil(cx - r)); i <= Math.min(this.w - 1, cx + r); i++) {
+        const f = Math.max(0, 1 - ((i - cx) ** 2 + (j - cy) ** 2) / (r * r));
+        const at = (j * this.w + i) * 4 + channel;
+        this.pixels[at] = Math.max(this.pixels[at]!, Math.round(255 * strength * f * f));
+      }
+    }
+  }
+
+  /** The blue and alpha channels are reserved for crystals and scrap. Each pile owns one tile. */
+  pile(tile: number, crystal: boolean, ratio: number): void {
+    const tilesWide = this.w / 4;
+    const x0 = (tile % tilesWide) * 4;
+    const y0 = Math.floor(tile / tilesWide) * 4;
+    for (let y = 0; y < 4; y++) {
+      const row = ((y0 + y) * this.w + x0) * 4;
+      for (let x = 0; x < 4; x++) {
+        const weight = Math.max(0, 1 - ((x - 1.5) ** 2 + (y - 1.5) ** 2) / 5);
+        this.pixels[row + x * 4 + (crystal ? 2 : 3)] = Math.round(255 * ratio * weight * weight);
+      }
+      // First upload includes all the static lighting. After that, just the four changed rows.
+      if (this.uploaded) this.texture.addUpdateRange(row, 16);
+    }
+    this.texture.needsUpdate = true;
   }
 }
