@@ -89,7 +89,7 @@ export default defineConfig({
         // There are no client-side routes. Exact precached URLs still work
         // offline, but /v1/ etc. must reach their own game and service worker.
         navigateFallback: null,
-        globPatterns: ["**/*.{js,css,html}"],
+        globPatterns: ["**/*.{js,css,html,woff2}"],
         // the battle viewer's check ahead (game/replay-check.worker.ts) carries a copy of the sim, 50 KB
         // gzipped and new with every sim change: fetched only when a replay needs checking
         globIgnores: ["**/replay-check.worker-*.js"],

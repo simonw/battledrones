@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { BuildingKind, Unit, UnitKind } from "../../sim/types";
+import type { BuildingKind, Faction, Unit, UnitKind } from "../../sim/types";
 import type { Fx } from "./fx";
 import type { ModelInstance } from "../three/models";
 import { TEX } from "../three/particles";
@@ -68,8 +68,12 @@ const JETS: Partial<Record<UnitKind, Mount>> = {
 const TREADS: Partial<Record<UnitKind, number>> = {
   stinger: 0.235, mastodon: 0.37, harvester: 0.24, mortar: 0.25
 };
-const BLUE = new THREE.Color(0x41baff);
-const RED = new THREE.Color(0xff5327);
+const JET_COLORS: Record<Faction, { trail: THREE.Color; nozzle: number }> = {
+  blue: { trail: new THREE.Color(0x41baff), nozzle: 0x63ceff },
+  red: { trail: new THREE.Color(0xff5327), nozzle: 0xff7635 },
+  green: { trail: new THREE.Color(0x3be579), nozzle: 0x84ffa2 },
+  purple: { trail: new THREE.Color(0xb06aff), nozzle: 0xcf9bff }
+};
 const pos = new THREE.Vector3();
 
 /**
@@ -141,7 +145,7 @@ export class Wake {
       const target = Math.min(1, moved * 500 / dt);
       this.heat += (target - this.heat) * (1 - Math.exp(-dt / 115));
     }
-    const tint = side === "blue" ? BLUE : RED;
+    const { trail: tint, nozzle } = JET_COLORS[side];
     const wide = mount[0] === 0;
     const step = wide ? 0.055 : 0.05;
     const running = moved > dt * 0.0004 && dt > 0 && moved < 1.4;
@@ -151,7 +155,7 @@ export class Wake {
       pos.set(i ? mount[0] : -mount[0], mount[1], mount[2]).applyQuaternion(m.body.quaternion)
         .multiplyScalar(m.root.scale.x).add(m.root.position);
       pt.add.stamp(pos.x, pos.z, pos.y, (wide ? 0.48 : 0.32) * (0.64 + this.heat * 0.58),
-        side === "blue" ? 0x63ceff : 0xff7635, 0.48 + this.heat * 0.45);
+        nozzle, 0.48 + this.heat * 0.45);
       if (running && this.moving && load < 0.72) {
         const d = pos.distanceTo(from);
         let gap = this.gap[i]! + d;

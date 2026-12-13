@@ -6,14 +6,25 @@ Read [Battle Drones—a vibe coded RTS with audio-based multiplayer](https://sim
 
 **Play it here: <https://simonw.github.io/battledrones/>**
 
+## Afterglow
+
+Choose **Afterglow** to pilot a Goliath on a flight deck above a lava lake. Survive 90 seconds, then take down the red Goliath. Your guns track targets automatically. Drag to move or use WASD or the arrow keys. **Dash** (Space) rams enemies and **Nova** (E) clears nearby shots and enemies. Pause with P or Escape.
+
+Collect blue shards and pick one of three upgrades by tapping a card or pressing 1, 2 or 3. Upgrades stack. Each 10 kills in an uninterrupted chain earns a Scout that intercepts one shot. You can have two Scouts at once. Hunt the convoys at 30 and 60 seconds for gold cores that pull in every shard on the deck.
+
+**Retry this run** keeps the seed. **New seed** reshuffles the run. **Copy challenge link** puts the seed and score in the URL so someone playing the same build can try to beat you. Scores are on the honor system. Your personal best stays in this browser.
+
+## Quick orders
+
+In a strategy match, select combat units and tap **Orders** or press **O**. Check the numbered pins on the minimap, then tap a task or press its number to send the eligible units. You can rush a supply drop, capture an uplink, raid visible harvesters or reinforce a base under fire. Tap the confirmation to jump to the destination. Harvesters keep working, and quick orders are disabled on Uncharted maps.
+
 *The rest of this README is written by Claude.*
 
 ## Duel a friend online
 
 Play a 1v1 skirmish against a friend, phone to phone or on any two browsers:
 
-1. On the **Skirmish** tab, choose a map and any mutators, then tap
-   **🌐 Duel a friend online**.
+1. On the **Skirmish** tab, choose a map and any mutators, then tap **Duel a friend online**.
 2. Send your friend the invite link (`…/battledrones/#vs=<code>`). You can
    use the share sheet or Copy, or let them scan the QR code with their
    camera.
@@ -33,8 +44,7 @@ reconnects to its seat and the match carries on.
 frozen compass, the same corner turned four ways. Play it against three AI
 commanders, watch four AIs fight it out, or bring friends:
 
-1. On the **Skirmish** tab, pick **Compass Rose** and tap
-   **🌐 Battle friends online (up to 4)**.
+1. On the **Skirmish** tab, pick **Compass Rose** and tap **Battle friends online (up to 4)**.
 2. Each seat in the lobby has its own invite link
    (`…/battledrones/#ffa=<code>-<seat>`, with Share, Copy and a QR code).
    Send one to each friend.
@@ -46,10 +56,7 @@ and the last one standing wins. Your page hosts the battle, so keep it open
 and in front until it's over. If a friend's connection drops, an AI plays
 their side until they're back. See [FFA.md](FFA.md) for how it works.
 
-Every end screen, for online duels and every other mode, has a
-**📋 Copy replay JSON** button. Paste the record into **🎬 Watch a replay**
-on the menu to watch the match again, or open it in the
-[battle record viewer](https://simonw.github.io/battledrones/record-viewer.html).
+Every strategy match ends with a **📋 Copy replay JSON** button. Paste the record into **Replays** on the menu to watch the match again, or open it in the [battle record viewer](https://simonw.github.io/battledrones/record-viewer.html).
 
 ## Watch AI models play it
 
@@ -70,11 +77,7 @@ every order, note and radio line, in the [battle record viewer](https://simonw.g
 
 ## Features
 
-- **1v1 multiplayer**: [duel a friend online](#duel-a-friend-online) on
-  any map, with any mutators. As an experiment, two phones on a table can
-  also duel with no network at all. They talk through their speakers and
-  microphones (🔊 Duel a friend (sound), SOUND-DUEL.md), but the link is a
-  constant high-pitched noise that many people find unpleasant.
+- **1v1 multiplayer**: [duel a friend online](#duel-a-friend-online) on any two-player map, with any mutators. As an experiment, two phones on a table can also duel with no network at all. They talk through their speakers and microphones (Sound duel, SOUND-DUEL.md), but the link is a constant high-pitched noise that many people find unpleasant.
 - **Four-player free-for-all** on [Compass Rose](#battle-up-to-three-friends-online):
   against three AIs, four AIs to watch, or up to four people online with AI
   commanders in the empty seats. Each AI picks a rival to go after, and
@@ -260,6 +263,7 @@ npm run dev            # Vite dev server
 npx vite --config tools/vite-https.config.ts   # the same over HTTPS, for a sound duel on phones (SOUND-DUEL.md)
 npm test               # Vitest suite for the simulation layer
 npm run build          # typecheck + production build into dist/
+npm run smoke:afterglow  # Afterglow keyboard, touch and challenge links (starts Vite)
 npm run smoke          # headless Playwright test of the real touch flow (against dist/)
 npm run smoke -- --side=red   # the same flow playing red against a blue AI (SOUND-DUEL.md)
 npm run build:pages    # build current game + all version tags into _site/
