@@ -43,7 +43,7 @@ interface Team {
 }
 
 export const TEAMS: Record<Faction, Team> = {
-  blue: { main: 0x2a6cf2, dark: 0x1a3f94, light: 0x7aacff },
+  blue: { main: 0xff69b4, dark: 0xa8326d, light: 0xffb6d9 },
   red: { main: 0xe0322e, dark: 0x8c1c16, light: 0xff7a62 },
   // (a four-player map's other two: emerald and violet, clear of the amber lights and the gold of neutral Uplinks)
   green: { main: 0x1fae4c, dark: 0x0f5c28, light: 0x6fe08f },
