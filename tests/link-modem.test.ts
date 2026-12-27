@@ -1109,6 +1109,124 @@ describe("DSP pieces", () => {
     }
   });
 
+  it("FFT matches direct O(N^2) DFT and roundtrips across power-of-two sizes 2..4096, both directions", () => {
+    for (const bad of [-4, 0, 1, 3, 5, 6, 12, 1000]) {
+      expect(() => new FFT(bad)).toThrow(RangeError);
+    }
+    const directBin = (xRe: Float64Array, xIm: Float64Array, k: number, inverse: boolean): [number, number] => {
+      const N = xRe.length;
+      const sgn = inverse ? 1 : -1;
+      const w = (2 * Math.PI) / N;
+      let sr = 0;
+      let si = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = w * ((k * n) % N);
+        const c = Math.cos(ang);
+        const s = sgn * Math.sin(ang);
+        sr += xRe[n]! * c - xIm[n]! * s;
+        si += xRe[n]! * s + xIm[n]! * c;
+      }
+      return [sr, si];
+    };
+    for (const n of [2, 4, 8, 16, 32, 64, 256, 1024, 2048, 4096]) {
+      const fft = new FFT(n);
+      expect(fft.size).toBe(n);
+      expect(fft.passes).toBe(Math.log2(n) + 1);
+      const xRe = new Float64Array(n);
+      const xIm = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        xRe[i] = Math.sin(0.37 * i + 0.1 * n) + (hash32(i, n) / 2 ** 32 - 0.5);
+        xIm[i] = Math.cos(1.31 * i - 0.2 * n) + (hash32(i, n + 17) / 2 ** 32 - 0.5);
+      }
+      for (const inverse of [false, true]) {
+        const re = Float64Array.from(xRe);
+        const im = Float64Array.from(xIm);
+        fft.run(re, im, inverse);
+        // Check all bins against direct O(N^2) DFT for N <= 256, and strided bins for larger N
+        const stride = n <= 256 ? 1 : n / 64;
+        for (let k = 0; k < n; k += stride) {
+          const [rr, ri] = directBin(xRe, xIm, k, inverse);
+          expect(Math.hypot(re[k]! - rr, im[k]! - ri), `n=${n} inv=${inverse} k=${k}`).toBeLessThan(1e-10);
+        }
+        // Roundtrip with the opposite direction recovers n * x
+        fft.run(re, im, !inverse);
+        for (let i = 0; i < n; i++) {
+          expect(Math.hypot(re[i]! / n - xRe[i]!, im[i]! / n - xIm[i]!), `roundtrip n=${n} i=${i}`).toBeLessThan(1e-11);
+        }
+      }
+    }
+  });
+
+  it("FFT.runPasses matches run() across every 2-part, 3-part, single-pass, and empty partition", () => {
+    for (const n of [2, 4, 8, 16, 32, 64]) {
+      const fft = new FFT(n);
+      const P = fft.passes;
+      const xRe = new Float64Array(n);
+      const xIm = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        xRe[i] = Math.sin(0.53 * i + n) + (hash32(i, n + 3) / 2 ** 32 - 0.5);
+        xIm[i] = Math.cos(1.17 * i - n) + (hash32(i, n + 11) / 2 ** 32 - 0.5);
+      }
+      for (const inverse of [false, true]) {
+        const refRe = Float64Array.from(xRe);
+        const refIm = Float64Array.from(xIm);
+        fft.run(refRe, refIm, inverse);
+
+        const check = (parts: readonly [number, number][], label: string) => {
+          const re = Float64Array.from(xRe);
+          const im = Float64Array.from(xIm);
+          for (const [a, b] of parts) fft.runPasses(re, im, inverse, a, b);
+          for (let i = 0; i < n; i++) {
+            expect(Math.hypot(re[i]! - refRe[i]!, im[i]! - refIm[i]!), `${label} i=${i}`).toBeLessThan(1e-11);
+          }
+        };
+
+        // Empty and inverted slices [k, k] and [k+1, k] leave buffers untouched
+        for (let k = 0; k <= P; k++) {
+          const eRe = Float64Array.from(xRe);
+          const eIm = Float64Array.from(xIm);
+          fft.runPasses(eRe, eIm, inverse, k, k);
+          fft.runPasses(eRe, eIm, inverse, k + 1, k);
+          expect(eRe).toEqual(xRe);
+          expect(eIm).toEqual(xIm);
+        }
+
+        // Single-pass-at-a-time [0,1) + [1,2) + [2,3) + ... + [P-1,P) (hits stage1Only & stage2Only)
+        const singles: [number, number][] = [];
+        for (let p = 0; p < P; p++) singles.push([p, p + 1]);
+        check(singles, `single-pass n=${n} inv=${inverse}`);
+
+        // Every 2-part partition [0, a) + [a, P), including odd boundary [0, 2) + [2, P)
+        for (let a = 0; a <= P; a++) {
+          check(
+            [
+              [0, a],
+              [a, P]
+            ],
+            `2-part n=${n} inv=${inverse} a=${a}`
+          );
+        }
+
+        // Every 3-part partition [0, a) + [a, b) + [b, P)
+        for (let a = 0; a <= P; a++) {
+          for (let b = a; b <= P; b++) {
+            check(
+              [
+                [0, a],
+                [a, b],
+                [b, P]
+              ],
+              `3-part n=${n} inv=${inverse} a=${a} b=${b}`
+            );
+          }
+        }
+
+        // Clamped upper bound last > P matches run()
+        check([[0, P + 3]], `clamped-last n=${n} inv=${inverse}`);
+      }
+    }
+  });
+
   it("a tone counts as interfered only when it stands far over its neighbours, not when the band's level slopes", () => {
     const tw = new ToneWeights(105, 4);
     // a speaker rolling off 15 dB across the band, with ±2 dB of ripple
